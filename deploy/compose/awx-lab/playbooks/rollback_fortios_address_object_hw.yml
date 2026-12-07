@@ -1,0 +1,111 @@
+---
+# Rollback HW catalogado — FortiOS firewall.address (F2 · SC-FTG-W prep).
+# Slug: `lab-fortios-address-object-hw-rollback`. Playbook DEDICADO — não
+# reusa o rollback do simulador HTTP:8480 nem a ida HW.
+#
+# Compensação = DELETE somente se GET prévio mostrar ownership
+# `netops-f2:<correlation>` no comment. Idempotente se já ausente (404).
+# Destino: `extra_vars.target` runtime, HTTPS :443. Credencial só via
+# `credential_injection` (Bearer) com `no_log`.
+#
+# Catálogo HW homologado (hashes + DB). Launch ainda exige sessão SC-FTG-W +
+# WRITE + ownership — ver `ehPlaybookHwF2FortiosHomologado`.
+
+- name: Rollback HW · FortiOS firewall.address
+  hosts: lab_fortios_address_object_hw
+  gather_facts: false
+  vars:
+    correlation_sanitised: "{{ correlation_id | regex_replace('[^A-Za-z0-9_-]', '') }}"
+    ownership_marker: "netops-f2:{{ correlation_sanitised }}"
+    fortios_hw_base: "https://{{ target }}:443"
+    fortios_uri_timeout: "{{ fortios_http_timeout | default(30) }}"
+
+  tasks:
+    - name: Validar target runtime e credential_injection (fail-closed)
+      ansible.builtin.assert:
+        that:
+          - target is defined
+          - target | string | length > 0
+          - "'8480' not in (target | string)"
+          - "'8490' not in (target | string)"
+          - "'8470' not in (target | string)"
+          - "'http://' not in (target | string)"
+          - "'sim-fortios' not in (target | string)"
+          - credential_injection is defined
+          - (credential_injection.secret | default('') | string | length) > 0
+        fail_msg: "parametro_invalido_rollback_fortios_address_object_hw"
+
+    - name: Validar parâmetros do catálogo
+      ansible.builtin.assert:
+        that:
+          - name is defined and (name | string) is match('^netops-lab-[A-Za-z0-9]')
+          - (name | string | length) <= 74
+          - correlation_id is defined and correlation_id | string | length > 0
+          - correlation_sanitised | length > 0
+          - policyid is not defined
+          - policy is not defined
+          - srcintf is not defined
+          - dstintf is not defined
+          - nat is not defined
+          - route is not defined
+          - interface is not defined
+          - vdom is not defined
+          - vdom_write is not defined
+        fail_msg: "parametro_invalido_rollback_fortios_address_object_hw"
+
+    - name: Pré-checagem — address presente? (somente GET)
+      ansible.builtin.uri:
+        url: "{{ fortios_hw_base }}/api/v2/cmdb/firewall/address/{{ name }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        validate_certs: "{{ fortios_tls_validate | default(true) }}"
+        timeout: "{{ fortios_uri_timeout | int }}"
+        status_code: [200, 404]
+      register: pre_check
+      no_log: true
+
+    - name: Recusar DELETE sem ownership matching
+      ansible.builtin.fail:
+        msg: "ownership_marker_divergente_rollback_fortios_address_object_hw"
+      when:
+        - pre_check.status == 200
+        - ownership_marker not in (pre_check.json.results[0].comment | default(''))
+
+    - name: Remover address object HW (só com ownership)
+      ansible.builtin.uri:
+        url: "{{ fortios_hw_base }}/api/v2/cmdb/firewall/address/{{ name }}"
+        method: DELETE
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        validate_certs: "{{ fortios_tls_validate | default(true) }}"
+        timeout: "{{ fortios_uri_timeout | int }}"
+        status_code: [200, 404, 500]
+      register: aplicacao
+      no_log: true
+      when: pre_check.status == 200
+
+    - name: Falhar se o appliance recusou a remoção
+      ansible.builtin.fail:
+        msg: "falha_rollback_fortios_address_object_hw"
+      when:
+        - pre_check.status == 200
+        - aplicacao.status | default(500) not in [200, 404]
+
+    - name: Pós-checagem RO — confirmar ausente (somente GET)
+      ansible.builtin.uri:
+        url: "{{ fortios_hw_base }}/api/v2/cmdb/firewall/address/{{ name }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        validate_certs: "{{ fortios_tls_validate | default(true) }}"
+        timeout: "{{ fortios_uri_timeout | int }}"
+        status_code: [200, 404]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar address ausente (404) — rollback idempotente
+      ansible.builtin.assert:
+        that:
+          - pos_check.status == 404
+        fail_msg: "rollback_nao_convergiu_fortios_address_object_hw"

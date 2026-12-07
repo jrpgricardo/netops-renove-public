@@ -1,0 +1,47 @@
+openapi: 3.0.3
+info:
+  title: NetOps — leitura Oxidized
+  version: "0051"
+paths:
+  /api/devices/{id}/oxidized-node:
+    get:
+      summary: Lê o vínculo explícito. Não consulta o Oxidized.
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+      responses:
+        "200":
+          description: Vínculo ou nulo. Nulo não significa ausência de backup.
+    put:
+      summary: Grava nome e grupo opcional do nó no conector Oxidized do tenant.
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+      responses:
+        "200":
+          description: Vínculo gravado.
+    delete:
+      summary: Remove o vínculo.
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+      responses:
+        "200":
+          description: Vínculo removido.
+  /api/devices/{id}/oxidized-node/leitura:
+    post:
+      summary: Status, versões e diff mascarado. Exige device.raw_output.read.
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+      responses:
+        "200":
+          description: >
+            Estado, versões, diff mascarado (oidA+oidB) ou uma versão
+            mascarada (oidView → lines, até 500). classification no diff.
+            Configuração integral não volta.
+components:
+  parameters:
+    DeviceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid

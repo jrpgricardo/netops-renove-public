@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>NetOps — Galeria de telas</title>
+  <style>
+    @page { size: 13.333in 7.5in; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      background: #070808;
+      color: #e7ebe6;
+      font-family: "Avenir Next", "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    .slide {
+      width: 13.333in;
+      height: 7.5in;
+      padding: 0.42in 0.55in 0.4in;
+      position: relative;
+      overflow: hidden;
+      page-break-after: always;
+      background:
+        radial-gradient(1100px 480px at 100% -10%, rgba(16, 94, 80, 0.22), transparent 55%),
+        #0b0d0c;
+    }
+    .slide:last-child { page-break-after: auto; }
+    .slide::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 7px;
+      background: #5eead4;
+    }
+    .foot {
+      position: absolute;
+      left: 0.55in; right: 0.55in; bottom: 0.22in;
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #7d8780;
+    }
+    .kicker {
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #5eead4;
+      font-weight: 600;
+      margin: 0 0 6px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 36px;
+      font-weight: 650;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 26px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      font-size: 16px;
+      line-height: 1.35;
+      color: #c5ccc3;
+      max-width: 10in;
+      margin: 0 0 18px;
+    }
+    .meta {
+      margin-top: 28px;
+      font-size: 14px;
+      color: #93a099;
+    }
+    .grid-map {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 12px;
+      margin-top: 10px;
+    }
+    .card {
+      background: #141816;
+      border: 1px solid #2a322e;
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .card h3 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      color: #f4f7f3;
+    }
+    .card p, .card li {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.35;
+      color: #c2cac0;
+    }
+    .card ol, .card ul { margin: 0; padding-left: 1.1em; }
+    .card li + li { margin-top: 3px; }
+    .shot {
+      display: grid;
+      grid-template-columns: 3.6in 1fr;
+      gap: 22px;
+      align-items: start;
+      margin-top: 4px;
+    }
+    .shot figure { margin: 0; }
+    .shot img {
+      width: 100%;
+      height: 5.85in;
+      object-fit: cover;
+      object-position: top center;
+      border: 1px solid #2f3833;
+      border-radius: 10px;
+      background: #111;
+    }
+    .shot.full {
+      grid-template-columns: 1fr;
+    }
+    .shot.full img {
+      height: 5.55in;
+      object-fit: contain;
+      background: #0a0c0b;
+    }
+    .route {
+      display: inline-block;
+      margin: 0 0 10px;
+      padding: 3px 8px;
+      border: 1px solid #2f3833;
+      border-radius: 6px;
+      font-size: 12px;
+      font-family: ui-monospace, Menlo, monospace;
+      color: #9ad7c8;
+    }
+    ul.plain { margin: 0; padding-left: 1.1em; }
+    ul.plain li { margin: 0 0 8px; font-size: 15px; color: #d7ddd5; }
+  </style>
+</head>
+<body>
+
+  <!-- 01 capa -->
+  <section class="slide">
+    <p class="kicker">Renove Tecnologia · galeria de produto</p>
+    <h1>NetOps — mapa de telas</h1>
+    <p class="sub">Ilustrações do fluxo completo: entrada, operação, automação, governança e assistência. Material para apresentação — visual de produto, não captura do console em desenvolvimento.</p>
+    <p class="meta">23 telas · ordem do usuário · Cisco · Fortinet · Juniper · MikroTik</p>
+    <div class="foot"><span>NetOps · Galeria</span><span>01 / 26</span></div>
+  </section>
+
+  <!-- 02 índice -->
+  <section class="slide">
+    <p class="kicker">Índice</p>
+    <h2>Como percorrer a galeria</h2>
+    <div class="grid-map">
+      <div class="card">
+        <h3>1. Entrada</h3>
+        <ol>
+          <li>Login</li>
+          <li>Escolher escopo</li>
+          <li>Sem escopo</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>2. Operação</h3>
+        <ol>
+          <li>Painel</li>
+          <li>Ambientes</li>
+          <li>Dispositivos e perfil</li>
+          <li>Conectores e saúde</li>
+          <li>Alertas e linha do tempo</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>3. Automação</h3>
+        <ol>
+          <li>Criar plano</li>
+          <li>Preview</li>
+          <li>Batfish</li>
+          <li>Aprovação</li>
+          <li>Execução</li>
+          <li>Diff de configuração</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>4. Governança</h3>
+        <ol>
+          <li>Auditoria</li>
+          <li>Credenciais</li>
+          <li>Usuários</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>5. Assistência</h3>
+        <ol>
+          <li>Copiloto</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>6. Contexto</h3>
+        <ol>
+          <li>Arquitetura</li>
+        </ol>
+      </div>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>02 / 26</span></div>
+  </section>
+
+  <!-- 03 login -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Entrada</p>
+        <h2>Login</h2>
+        <span class="route">/login</span>
+        <ul class="plain">
+          <li>Identificador e segredo de acesso</li>
+          <li>Senha nunca recuperável pela tela</li>
+          <li>Falha de autenticação sem revelar o campo</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-login.png" alt="Login" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>03 / 26</span></div>
+  </section>
+
+  <!-- 04 escopo -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Entrada</p>
+        <h2>Escolher escopo</h2>
+        <span class="route">/escopo</span>
+        <ul class="plain">
+          <li>Par organização + ambiente</li>
+          <li>A plataforma não escolhe por você</li>
+          <li>Perfil muda a cada escopo</li>
+        </ul>
+      </div>
+      <figure><p>Layout omitido neste snapshot público.</p></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>04 / 26</span></div>
+  </section>
+
+  <!-- 05 sem escopo -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Entrada</p>
+        <h2>Sem escopo ativo</h2>
+        <span class="route">/sem-escopo</span>
+        <ul class="plain">
+          <li>Autenticado, sem par autorizado</li>
+          <li>Estado explícito, não erro genérico</li>
+          <li>Caminho de volta ao login</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-sem-escopo.png" alt="Sem escopo" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>05 / 26</span></div>
+  </section>
+
+  <!-- 06 painel -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Operação</p>
+        <h2>Painel operacional</h2>
+        <span class="route">visão de produto</span>
+        <ul class="plain">
+          <li>Cobertura, backup, mudanças, jobs</li>
+          <li>Linha do tempo unificada</li>
+          <li>Saúde dos conectores</li>
+        </ul>
+      </div>
+      <figure><p>Layout omitido neste snapshot público.</p></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>06 / 26</span></div>
+  </section>
+
+  <!-- 07 ambientes -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Operação</p>
+        <h2>Ambientes</h2>
+        <span class="route">/ambientes</span>
+        <ul class="plain">
+          <li>Produção, homologação, lab</li>
+          <li>Unidades operacionais</li>
+          <li>Estado textual [ATIVO] / [ARQUIVADO]</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-ambientes.png" alt="Ambientes" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>07 / 26</span></div>
+  </section>
+
+  <!-- 08 dispositivos -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Operação</p>
+        <h2>Dispositivos</h2>
+        <span class="route">/dispositivos</span>
+        <ul class="plain">
+          <li>Busca e filtros</li>
+          <li>Cisco, Fortinet, MikroTik, Juniper</li>
+          <li>Backup e estado de validação</li>
+        </ul>
+      </div>
+      <figure><p>Layout omitido neste snapshot público.</p></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>08 / 26</span></div>
+  </section>
+
+  <!-- 09 perfil -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Operação</p>
+        <h2>Perfil do dispositivo</h2>
+        <span class="route">/dispositivos · detalhe</span>
+        <ul class="plain">
+          <li>Inventário, interfaces, backup</li>
+          <li>Última mudança</li>
+          <li>Ações: coletar, diff, plano, Copiloto</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-dispositivo-perfil.png" alt="Perfil do dispositivo" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>09 / 26</span></div>
+  </section>
+
+  <!-- 10 conectores -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Operação</p>
+        <h2>Conectores</h2>
+        <span class="route">/conectores</span>
+        <ul class="plain">
+          <li>Nautobot, Oxidized, AWX, Batfish</li>
+          <li>Verificação sob demanda</li>
+          <li>Histórico recente de sondas</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-conectores.png" alt="Conectores" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>10 / 26</span></div>
+  </section>
+
+  <!-- 11 saude -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Operação</p>
+        <h2>Saúde dos componentes</h2>
+        <span class="route">/saude</span>
+        <ul class="plain">
+          <li>Banco, trilha, cofre, worker, NTP</li>
+          <li>Estado textual [OK]</li>
+          <li>Horário da última verificação</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-saude.png" alt="Saúde" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>11 / 26</span></div>
+  </section>
+
+  <!-- 12 saude+conectores -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Operação</p>
+        <h2>Saúde operacional</h2>
+        <span class="route">visão unificada</span>
+        <ul class="plain">
+          <li>Plataforma + conectores juntos</li>
+          <li>Ação sugerida quando degrada</li>
+          <li>Dado velho marcado como velho</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-saude-conectores.png" alt="Saúde operacional" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>12 / 26</span></div>
+  </section>
+
+  <!-- 13 alertas -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Operação</p>
+        <h2>Alertas</h2>
+        <span class="route">/alertas</span>
+        <ul class="plain">
+          <li>Estado, escopo e entrega</li>
+          <li>Lacuna na trilha explícita</li>
+          <li>Runbook associado</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-alertas.png" alt="Alertas" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>13 / 26</span></div>
+  </section>
+
+  <!-- 14 timeline -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Operação</p>
+        <h2>Centro operacional</h2>
+        <span class="route">alertas + linha do tempo</span>
+        <ul class="plain">
+          <li>Alerta, diff, automação, coleta</li>
+          <li>Correlação por dispositivo</li>
+          <li>Incidente com evidências</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-alertas-timeline.png" alt="Centro operacional" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>14 / 26</span></div>
+  </section>
+
+  <!-- 15 automacao lista -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Automação</p>
+        <h2>Criar plano</h2>
+        <span class="route">/automacao</span>
+        <ul class="plain">
+          <li>Intenção em português</li>
+          <li>Dispositivo alvo</li>
+          <li>Piloto: VLAN Cisco e firewall FortiOS</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-automacao-lista.png" alt="Criar plano" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>15 / 26</span></div>
+  </section>
+
+  <!-- 16 automacao preview -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Automação</p>
+        <h2>Preview operacional</h2>
+        <span class="route">/automacao/[id]</span>
+        <ul class="plain">
+          <li>Impacto e conflitos</li>
+          <li>Sem configuração bruta</li>
+          <li>Pré-checagens e Batfish</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-automacao.png" alt="Preview" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>16 / 26</span></div>
+  </section>
+
+  <!-- 17 batfish -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Automação</p>
+        <h2>Validação pré-mudança</h2>
+        <span class="route">Batfish</span>
+        <ul class="plain">
+          <li>Reachability e rotas</li>
+          <li>Falha crítica bloqueia avanço</li>
+          <li>Resultado positivo não dispensa revisão</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-batfish.png" alt="Batfish" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>17 / 26</span></div>
+  </section>
+
+  <!-- 18 aprovacao -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Automação</p>
+        <h2>Aprovação quatro olhos</h2>
+        <span class="route">/automacao/[id]</span>
+        <ul class="plain">
+          <li>Quem pediu não aprova</li>
+          <li>Expira em 48 horas</li>
+          <li>Aprovar · Reprovar · Cancelar</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-aprovacao.png" alt="Aprovação" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>18 / 26</span></div>
+  </section>
+
+  <!-- 19 execucao -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Automação</p>
+        <h2>Execução</h2>
+        <span class="route">/automacao/[id]</span>
+        <ul class="plain">
+          <li>Job AWX acompanhado</li>
+          <li>Pós-checagem e trilha</li>
+          <li>Rollback quando o playbook declara</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-execucao.png" alt="Execução" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>19 / 26</span></div>
+  </section>
+
+  <!-- 20 diff -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Automação</p>
+        <h2>Diff de configuração</h2>
+        <span class="route">backup · Oxidized</span>
+        <ul class="plain">
+          <li>Versões comparáveis</li>
+          <li>Segredos mascarados</li>
+          <li>Categoria e relevância</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-config-diff.png" alt="Diff" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>20 / 26</span></div>
+  </section>
+
+  <!-- 21 auditoria -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Governança</p>
+        <h2>Trilha de auditoria</h2>
+        <span class="route">/auditoria</span>
+        <ul class="plain">
+          <li>Somente-adição</li>
+          <li>Parâmetros mascarados</li>
+          <li>Filtros na URL</li>
+        </ul>
+      </div>
+      <figure><p>Layout omitido neste snapshot público.</p></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>21 / 26</span></div>
+  </section>
+
+  <!-- 22 credenciais -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Governança</p>
+        <h2>Credenciais</h2>
+        <span class="route">/credenciais</span>
+        <ul class="plain">
+          <li>Só metadados</li>
+          <li>Segredo nunca na tela</li>
+          <li>Rotação e revogação</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-credenciais.png" alt="Credenciais" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>22 / 26</span></div>
+  </section>
+
+  <!-- 23 destinos (B-051) -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Governança</p>
+        <h2>Destinos autorizados</h2>
+        <span class="route">/destinos</span>
+        <ul class="plain">
+          <li>Allowlist tenant (host de gerência)</li>
+          <li>Sem curinga amplo nesta tela</li>
+          <li>Não aplica nftables sozinha</li>
+        </ul>
+      </div>
+      <div class="card" role="img" aria-label="Wireframe de destinos autorizados">
+        <h3>Allowlist do ambiente</h3>
+        <ul>
+          <li>kind=host · IP ou hostname exato</li>
+          <li>Prioridade e remoção auditada</li>
+          <li>Ainda depende da allowlist de instalação</li>
+        </ul>
+        <p style="margin-top:10px;color:#93a099">PNG ilustrativo pendente — wireframe HTML (B-051).</p>
+      </div>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>23 / 26</span></div>
+  </section>
+
+  <!-- 24 usuarios -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Governança</p>
+        <h2>Usuários e perfis</h2>
+        <span class="route">/usuarios</span>
+        <ul class="plain">
+          <li>Perfil por org + ambiente</li>
+          <li>Vale na próxima requisição</li>
+          <li>Sem hash de senha na tela</li>
+        </ul>
+      </div>
+      <figure><img src="imagens/netops-usuarios.png" alt="Usuários" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>24 / 26</span></div>
+  </section>
+
+  <!-- 25 copiloto -->
+  <section class="slide">
+    <div class="shot">
+      <div>
+        <p class="kicker">Assistência</p>
+        <h2>Copiloto</h2>
+        <span class="route">/copiloto</span>
+        <ul class="plain">
+          <li>Consulta com evidências</li>
+          <li>Não escreve no equipamento</li>
+          <li>VLAN e firewall vão para Automação</li>
+        </ul>
+      </div>
+      <figure><p>Layout omitido neste snapshot público.</p></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>25 / 26</span></div>
+  </section>
+
+  <!-- 26 arquitetura -->
+  <section class="slide">
+    <div class="shot full">
+      <div>
+        <p class="kicker">Contexto</p>
+        <h2>Como a plataforma se encaixa</h2>
+        <span class="route">arquitetura</span>
+      </div>
+      <figure><img src="imagens/netops-arquitetura.png" alt="Arquitetura" /></figure>
+    </div>
+    <div class="foot"><span>NetOps · Galeria</span><span>26 / 26</span></div>
+  </section>
+
+</body>
+</html>

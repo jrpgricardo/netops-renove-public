@@ -1,0 +1,31 @@
+---
+description: Linguagem visual NetOps — app deve seguir as ilustrações da galeria
+globs: apps/web/**/*.{tsx,css}
+alwaysApply: false
+---
+
+# Linguagem visual NetOps (galeria)
+
+Decisão do PM Ricardo: o **alvo visual do produto** são as ilustrações em
+`docs/apresentacao/imagens/` e a galeria `docs/apresentacao/netops-galeria-telas.pdf`.
+
+Quando o usuário pedir redesign, “ficar igual às imagens”, “estilo da galeria” ou
+enviar o comando de UI da galeria:
+
+1. Ler `docs/apresentacao/linguagem-visual.md`.
+2. Usar as PNGs da pasta `imagens/` como referência visual.
+3. **Não** regressar ao console utilitário mínimo (só tabela + borda + `[OK]`) como meta final.
+4. Preservar regras de produto: RBAC, RLS, auditoria fail-closed, segredos fora da tela, quatro olhos, Copiloto sem escrita.
+
+## Direção visual (obrigatória)
+
+- Fundo escuro operacional (`#0a0a0b` / `#0b0d0c`), cards `#141416`, bordas `#262626`.
+- Acento esmeralda/teal (`#5eead4` / `#6ee7b7` / botões `#047857`).
+- Tipografia limpa sans-serif; interface em **português do Brasil**.
+- Shell com nav superior, escopo `Organização · Ambiente`, densidade de NOC.
+- KPI cards, painéis, preview estruturado, badges de status — não dashboard genérico roxo/cream.
+- Cor nunca é o único meio: rótulos textuais (`[OK]`, `[ATIVO]`, estados de plano) permanecem.
+
+## Fora de escopo deste comando
+
+Não inventar rotas novas, não alterar contratos/RBAC/ADR, não ligar VM, não commit sem pedido.

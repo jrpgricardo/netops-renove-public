@@ -1,0 +1,248 @@
+# Instalação no ambiente do cliente — Incrementos 1A.1 (ADR-0001) e 1A.2 (ADR-0010).
+# CINCO serviços após Incremento 2 (ADR-0006): web, worker, postgres, openbao, redis.
+#
+# Emita a PKI ANTES de subir:  ./pki/issue.sh
+# Nenhum contêiner emite a própria identidade, e os certificados são montados
+# somente leitura.
+#
+# Segmentação de rede (ADR-0010, revisão de isolamento de 2026-08-27):
+#   netops-data  postgres, openbao, web   — onde vivem banco e cofre
+#   netops-edge  web, worker              — a fronteira autenticada
+# O worker está APENAS em netops-edge: ele não tem rota até o PostgreSQL nem
+# até o OpenBao. A ausência de leitura de segredo deixa de depender de política
+# de mínimo privilégio e passa a valer por construção — não há o que afrouxar.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: netops
+      # B-016 · O usuário do contêiner é o BOOTSTRAP, e só ele é superusuário.
+      # Ele aplica as migrações — inclusive a 0018, que cria `netops_owner` sem
+      # SUPERUSER e sem BYPASSRLS, e `netops_admin` para provisionamento — e
+      # depois não é usado por serviço nenhum.
+      #
+      # Numa instalação JÁ EXISTENTE, cujo volume nasceu com `netops_owner` como
+      # usuário do contêiner, o papel de bootstrap precisa ser criado uma vez
+      # pelo administrador antes de aplicar a 0018. Trocar esta linha não recria
+      # o banco: `POSTGRES_USER` só age na inicialização do volume.
+      POSTGRES_USER: netops_boot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina em .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Conexão apenas. A capacidade de PERSISTIR é verificada pela sondagem do
+      # 1A.1 via FR-047 (transação) e, no 1A.2, pela sondagem de escrita dedicada:
+      # disco cheio e réplica somente-leitura respondem a este healthcheck.
+      test: ["CMD-SHELL", "pg_isready -U netops_owner -d netops"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [netops-data]
+
+  openbao:
+    image: openbao/openbao:2.0
+    # OPENBAO_MODE=file (padrão lab / aceitação) | dev (efêmero, root token em env).
+    # file: monta ./openbao/config.hcl e volume baodata — sem root token em log.
+    # Init/unseal/token: docs/runbooks/openbao-file-init.md
+    command:
+      - sh
+      - -c
+      - |
+        if [ "$${OPENBAO_MODE:-file}" = "file" ]; then
+          exec bao server -config=/etc/openbao/config.hcl
+        else
+          exec bao server -dev -dev-listen-address=0.0.0.0:8200
+        fi
+    environment:
+      BAO_DEV_ROOT_TOKEN_ID: ${BAO_ROOT_TOKEN:?defina em .env}
+      OPENBAO_MODE: ${OPENBAO_MODE:-file}
+    volumes:
+      - ./openbao/config.hcl:/etc/openbao/config.hcl:ro
+      - baodata:/openbao/data
+    cap_add: [IPC_LOCK]
+    healthcheck:
+      # BAO_ADDR explícito: o cliente `bao` assume HTTPS por padrão, e o servidor
+      # em modo dev serve HTTP. Sem isto o healthcheck falha para sempre com
+      # "server gave HTTP response to HTTPS client", e o compose recusa subir os
+      # serviços que dependem do cofre — sintoma que não diz nada sobre a causa.
+      test: ["CMD-SHELL", "BAO_ADDR=http://127.0.0.1:8200 bao status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [netops-data]
+
+  web:
+    build: { context: ../.., dockerfile: deploy/compose/web.Dockerfile }
+    environment:
+      DATABASE_URL: postgres://netops_app:${APP_DB_PASSWORD:?defina em .env}@postgres:5432/netops
+      # Provisionamento e expurgo correm sob `netops_admin` (0018): são atos que
+      # a RLS não pode permitir por construção. A APLICAÇÃO nunca usa este papel
+      # — ele existe para os scripts de `db/maintenance/`.
+      DATABASE_ADMIN_URL: postgres://netops_admin:${NETOPS_ADMIN_PASSWORD:?defina em .env}@postgres:5432/netops
+      BAO_ADDR: http://openbao:8200
+      BAO_TOKEN: ${BAO_APP_TOKEN:?defina em .env}
+      # ADR-0019. Vazio = a ponte não lê valor (o token da app continua sem read).
+      BAO_DEVICE_BRIDGE_TOKEN: ${BAO_DEVICE_BRIDGE_TOKEN:-}
+      # Chave de assinatura da claim interna (T121). Só o NOME: a chave vive no
+      # cofre e nunca é lida, exportada ou montada.
+      BAO_CLAIM_KEY: netops-claim
+      SESSION_IDLE_MINUTES: "30"
+      SESSION_ABSOLUTE_HOURS: "12"
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      # Escuta mTLS interna (T146). A porta NÃO aparece em `ports`: só a rede
+      # `netops-edge` a alcança. Publicá-la ofereceria ao host uma superfície
+      # cuja única defesa seria o mTLS — defesa boa, mas desnecessária de expor
+      # quando o worker é o único cliente legítimo e já está na rede.
+      MTLS_PORT: "3443"
+      MTLS_CERT_DIR: /etc/netops/pki
+      # T216 · Material para VERIFICAR a claim que a própria aplicação assinou.
+      # Só a chave PÚBLICA, o mesmo diretório que o worker monta somente
+      # leitura — pública não é segredo. A privada continua no cofre e não tem
+      # caminho de leitura em lugar nenhum.
+      CLAIM_KEYS_DIR: /etc/netops/claim-keys
+      CLAIM_AUDIENCE: ${CLAIM_AUDIENCE:?defina em .env — específica desta instalação}
+      # Opção A (T1043): audiência exclusiva do callback AWX — NUNCA igual a CLAIM_AUDIENCE.
+      AWX_CALLBACK_CLAIM_AUDIENCE: ${AWX_CALLBACK_CLAIM_AUDIENCE:-}
+      # SC-134 dual-VM: web (.82) lança no AWX Lab (.81). Token efêmero só no .env
+      # operacional — nunca versionado. Ausente = launch fail-closed.
+      AWX_BASE_URL: ${AWX_BASE_URL:-}
+      AWX_TOKEN: ${AWX_TOKEN:-}
+      AWX_LAB_SERVICE_NAME: ${AWX_LAB_SERVICE_NAME:-awx-lab}
+      # 1B · Canal da APLICAÇÃO para o worker (ADR-0016). O sentido é o oposto
+      # do de `WORKER_APP_URL`: aqui é o web que fala, levando o valor da
+      # credencial pelo canal mTLS. Também não aparece em `ports` — só a rede
+      # `netops-edge` alcança o worker.
+      WORKER_CHECK_URL: https://worker:8443
+      # Saúde do worker, para o painel (FR-039).
+      WORKER_HEALTH_URL: https://worker:8443/healthz
+      # Batfish: `real` = serviço allinone; `lab_fixture` só em CI/testes.
+      NETOPS_BATFISH_MOTOR: ${NETOPS_BATFISH_MOTOR:-real}
+      NETOPS_BATFISH_HOST: ${NETOPS_BATFISH_HOST:-batfish}
+      # Copiloto LLM (chave só no .env; sem chave → mock).
+      NETOPS_LLM_API_KEY: ${NETOPS_LLM_API_KEY:-}
+      NETOPS_LLM_BASE_URL: ${NETOPS_LLM_BASE_URL:-}
+      NETOPS_LLM_MODEL: ${NETOPS_LLM_MODEL:-}
+      # SoD instalação: vazio = automático; lab_rbac = um admin interno.
+      NETOPS_SOD_DEFAULT: ${NETOPS_SOD_DEFAULT:-}
+      # ITSM push off por padrão.
+      NETOPS_ITSM_ENABLED: ${NETOPS_ITSM_ENABLED:-false}
+      # 1B · Destinos que esta INSTALAÇÃO autoriza para verificação de conector.
+      # Falha fechada: vazia ou ausente, nenhum destino passa — e é ela o sexto
+      # guarda da ADR-0016, o último antes de o segredo ser resolvido.
+      # Separada de `WEBHOOK_ALLOWLIST` de propósito: uma diz para onde a
+      # plataforma manda um aviso, a outra para onde ela manda a credencial do
+      # cliente. Uni-las faria acrescentar um destino de notificação abrir, sem
+      # ninguém perceber, um destino para o qual segredo pode viajar.
+      CONNECTOR_ALLOWLIST: ${CONNECTOR_ALLOWLIST:-}
+      # ADR-0020 L1 / D-7-11 — allowlist de instalação de dispositivos (host exact).
+      # Vazia = secret-bridge nega (allowlist_vazia). Preencher só no .env operacional.
+      DEVICE_INSTALLATION_ALLOWLIST: ${DEVICE_INSTALLATION_ALLOWLIST:-}
+      # SC-134 / W4-C: pré/pós-checagem live RouterOS VLAN (default OFF; lab liga via .env)
+      NETOPS_ROUTEROS_VLAN_LIVE_PRECHECK: ${NETOPS_ROUTEROS_VLAN_LIVE_PRECHECK:-}
+      REDIS_URL: redis://redis:6379
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      # Somente leitura: a aplicação usa a identidade que a PKI emitiu e não a
+      # reescreve. Um serviço que pode reescrever o próprio certificado pode
+      # também trocá-lo por outro.
+      - ./pki/ca.crt:/etc/netops/pki/ca.crt:ro
+      - ./pki/app.crt:/etc/netops/pki/app.crt:ro
+      - ./pki/app.key:/etc/netops/pki/app.key:ro
+      # Somente leitura: a aplicação verifica com a chave pública e não a
+      # reescreve.
+      - ./claim-keys:/etc/netops/claim-keys:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      openbao: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [netops-data, netops-edge]
+
+  worker:
+    build: { context: ../.., dockerfile: deploy/compose/worker.Dockerfile }
+    user: "10001:10001"          # não-root, como a imagem já define
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # NENHUMA variável de banco (FR-019) e NENHUMA do cofre (ADR-0010).
+      # Não é omissão: é a propriedade que T128 e T130 verificam por ausência.
+      WORKER_APP_URL: https://web:3443
+      WORKER_TLS_CA: /etc/netops/pki/ca.crt
+      WORKER_TLS_CERT: /etc/netops/pki/worker.crt
+      WORKER_TLS_KEY: /etc/netops/pki/worker.key
+      # Diretório das chaves PÚBLICAS de verificação da claim (T122). Público
+      # não é segredo: o worker verifica assinatura, nunca assina. A chave
+      # privada continua no cofre, e o worker não alcança o cofre.
+      WORKER_CLAIM_KEYS_DIR: /etc/netops/claim-keys
+      WORKER_CLAIM_AUDIENCE: ${CLAIM_AUDIENCE:?defina em .env — específica desta instalação}
+      # NAPALM: vazio/`real` = drivers oficiais; `lab_fixture` só em CI/testes.
+      NETOPS_NAPALM_MOTOR: ${NETOPS_NAPALM_MOTOR:-}
+      # Batfish coordinator (pybatfish Session.host) — só env do worker (SEC).
+      NETOPS_BATFISH_HOST: ${NETOPS_BATFISH_HOST:-batfish}
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - ./pki/ca.crt:/etc/netops/pki/ca.crt:ro
+      - ./pki/worker.crt:/etc/netops/pki/worker.crt:ro
+      - ./pki/worker.key:/etc/netops/pki/worker.key:ro
+      # Somente leitura, como todo o material de identidade: o worker lê a
+      # chave pública e não a reescreve.
+      - ./claim-keys:/etc/netops/claim-keys:ro
+    depends_on:
+      # Sem `openbao` aqui, de propósito: o worker não o alcança, e declarar a
+      # dependência faria o compose sugerir uma relação que não existe.
+      web: { condition: service_started }
+      # Redis (ADR-0006) vive na bridge edge — o worker NÃO entra em
+      # netops-data (postgres/openbao). Dual-home no Redis fazia o DNS
+      # devolver o IP da data e o worker tomar connection refused.
+      redis: { condition: service_healthy }
+    networks: [netops-edge]
+
+  # Batfish all-in-one (análise offline). Só edge; web alcança por DNS `batfish`.
+  batfish:
+    image: batfish/allinone:latest
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9997'"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 40s
+    networks: [netops-edge]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # Só edge: web já está em data+edge e alcança por aí; worker só tem edge.
+    networks: [netops-edge]
+
+networks:
+  # Nomes de bridge FIXOS. Sem isso, o Linux gera `br-<id-da-rede>`, o id muda
+  # quando a rede é recriada, e a regra de firewall que casa pela interface
+  # deixa de casar — em silêncio, que é o pior jeito de um isolamento cair.
+  # A política do host (deploy/host-firewall/) depende destes dois nomes.
+  netops-data:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: netops-data0
+    ipam:
+      config:
+        - subnet: 10.240.0.0/24
+  netops-edge:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: netops-edge0
+    ipam:
+      config:
+        - subnet: 172.31.241.0/24
+
+volumes:
+  pgdata:
+  redisdata:
+  baodata:

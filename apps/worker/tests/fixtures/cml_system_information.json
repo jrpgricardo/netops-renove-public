@@ -1,0 +1,6 @@
+{
+  "version": "2.10.0+build.13",
+  "ready": true,
+  "features": [],
+  "allow_ssh_pubkey_auth": false
+}

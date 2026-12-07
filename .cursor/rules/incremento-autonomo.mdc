@@ -1,0 +1,21 @@
+# Incremento em execução
+
+**Decisões PM (Ricardo):** autonomia MVP lab; não parar entre fatias; push autorizado nesta trilha.
+
+## Feito (código + galeria)
+
+- UX B-039…B-047 · Batfish↔plano · evidência · T634/T635
+- Painel + KPI alertas · B-048 AWX · UX-R1…R7 · B-052/054
+- B-051 slide `/destinos` na galeria HTML (26 slides)
+- Tokens F1 estado + painéis dispositivo netops-card
+
+## Residual leve
+
+- PNG raster de `/destinos` (opcional; wireframe HTML cobre)
+- Speckit 0065+ só se PM pedir docs formais
+
+## Bloqueadores
+
+- SC-134 WRITE · T639/DPA · B-017/T781
+
+Fora: prune/`down -v`, ITSM, pybatfish full. Não declarar MVP completo.

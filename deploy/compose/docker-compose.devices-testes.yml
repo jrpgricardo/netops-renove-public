@@ -1,0 +1,50 @@
+# Sobreposição de validação de DISPOSITIVOS (T433/T454). Nunca em instalação real.
+#
+# Mesma mecânica do conector simulado: rede separada (`netops-dispositivos`),
+# worker alcança pelo gateway da bridge edge (`172.31.241.1`) e o DNAT reescreve
+# para o contêiner. A allowlist do host nomeia o CIDR **após** o DNAT.
+#
+# Uso:
+#   docker compose -f docker-compose.yml -f docker-compose.testes.yml \
+#     -f docker-compose.devices-testes.yml up -d
+services:
+  sim-dispositivos:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/worker.Dockerfile
+      target: test
+    command: ["python", "/app/simuladores/devices/orquestrador.py"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "22001:2201"
+      - "22002:2202"
+      - "22003:2203"
+      - "22004:2204"
+      - "22005:2205"
+      - "22006:2206"
+      - "18450:8450"
+      - "18451:8451"
+      - "18452:8452"
+      - "18453:8453"
+      - "18454:8454"
+      - "22011:2211"
+      - "22012:2212"
+      - "22021:2221"
+      - "22022:2222"
+      - "18460:8460"
+    networks:
+      netops-dispositivos:
+        ipv4_address: 172.31.250.10
+
+networks:
+  netops-dispositivos:
+    driver: bridge
+    driver_opts:
+      # IFNAMSIZ=16 → nome da bridge ≤15 chars (`netops-dispositivos0` estoura ERANGE).
+      com.docker.network.bridge.name: netops-devs0
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24

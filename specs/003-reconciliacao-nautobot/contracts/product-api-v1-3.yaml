@@ -1,0 +1,151 @@
+openapi: 3.1.0
+info:
+  title: NetOps — API de produto, superfície do Incremento 3A
+  version: 1.3.0
+  description: |
+    Reconciliação com Nautobot — sync somente-leitura, match por serial, candidatos IP+site,
+    promoção estrutural. **Sem escrita no Nautobot** (ADR-0022).
+
+    Extensão do Incremento 2 (`product-api-v1-2.yaml`). Credencial referenciada por id;
+    resolução em memória via secret-bridge com `purpose=sync`.
+
+paths:
+  /api/connectors/{id}/sync:
+    post:
+      summary: Dispara sincronização read-only com Nautobot
+      description: |
+        Permissão: connector.sync — Admin. Plataforma, Engenheiro.
+        Web orquestra; worker GET paginado; upsert transacional por nautobot_external_id.
+        Dispositivos novos: origin=nautobot_import. Auditoria em lote start/finish.
+        Fail-closed se trilha não persistir.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "202":
+          description: Sync iniciado; retorna sync_run_id e status running
+        "409":
+          description: Sync já em andamento para o conector
+        "403":
+          description: Negado — sem vazamento de existência do conector
+    get:
+      summary: Lista execuções de sync do conector
+      description: |
+        Permissão: sync.read. Histórico paginado com resumo (importados, vinculados,
+        conflitos, erros, candidatos). Query: limit, offset.
+
+  /api/sync-runs:
+    get:
+      summary: Lista execuções de sync (filtro opcional por conector)
+      description: |
+        Permissão: sync.read. Mesmo payload de GET /api/connectors/{id}/sync.
+        Query: connector_id (uuid, opcional), limit, offset.
+
+  /api/devices/{id}/promote:
+    post:
+      summary: Promove atributos estruturais do Nautobot sobre o registro local
+      description: |
+        Permissão: device.promote — Admin. Plataforma, Engenheiro.
+        Confirmação explícita no corpo. Nautobot vence em conflito estrutural.
+        Não altera validation_state automaticamente (ADR-0021).
+        Auditoria individual device.reconcile.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - confirm
+                - nautobotExternalId
+                - name
+                - site
+                - managementAddress
+              properties:
+                confirm:
+                  type: boolean
+                  enum: [true]
+                  description: Deve ser true para executar
+                nautobotExternalId:
+                  type: string
+                  minLength: 1
+                name:
+                  type: string
+                  minLength: 1
+                site:
+                  type: string
+                managementAddress:
+                  type: string
+                  minLength: 1
+                manufacturer:
+                  type: string
+                  nullable: true
+                model:
+                  type: string
+                  nullable: true
+                serial:
+                  type: string
+                  nullable: true
+      responses:
+        "200":
+          description: Dispositivo reconciliado; inventory_state atualizado
+        "409":
+          description: Sem dados Nautobot vinculados ou conflito não resolvível
+        "403":
+          description: Negado
+
+  /api/reconciliation/candidates:
+    get:
+      summary: Lista candidatos de reconciliação pendentes
+      description: |
+        Permissão: sync.read. Candidatos IP+site aguardando confirmação humana.
+        Filtros: status, device_id, sync_run_id.
+
+  /api/reconciliation/candidates/{id}/resolve:
+    post:
+      summary: Resolve candidato de reconciliação
+      description: |
+        Permissão: reconciliation.candidate.resolve — Admin, Engenheiro, Analista NOC.
+        `confirm` vincula ao nautobot_external_id (promoção estrutural); `reject` descarta.
+        Auditoria individual. Fail-closed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - decision
+              properties:
+                decision:
+                  type: string
+                  enum: [confirm, reject]
+      responses:
+        "200":
+          description: Candidato resolvido
+        "409":
+          description: Candidato já resolvido ou estado inválido
+
+# ROTAS QUE CONTINUAM FORA DE ESCOPO (3B ou posterior):
+#   Escrita Nautobot (POST/PUT/PATCH/DELETE remoto)
+#   /api/devices/import
+#   /api/devices/{id}/backup
+#   Sync de interfaces, IPAM, relacionamentos

@@ -1,0 +1,27 @@
+{
+  "medido_em": "2026-09-03T02:07:58.056Z",
+  "requisito": "SC-004",
+  "limite_p95_ms": 15000,
+  "carga": {
+    "operacoes": 20,
+    "aquecimento": 1,
+    "gateway": "mock",
+    "provedor_real": false,
+    "descricao": "POST /api/copilot/query com MockLlmGateway (ADR-0024); amostra serial; sem equipamento real e sem chamada HTTP a LLM"
+  },
+  "operacao_medida": "POST /api/copilot/query — wall-clock da rota (RBAC + retrievers + mock + envelope)",
+  "exclusoes": "primeira requisição (aquecimento). Conteúdo de conversa, fatos, identificadores de tenant e segredos não entram neste artefato.",
+  "envelope_cobertura": {
+    "consultas_com_facts": 15,
+    "consultas_com_inferences": 15,
+    "consultas_com_unavailable": 15,
+    "consultas_com_sources": 15
+  },
+  "resultado": {
+    "p50_ms": 62.700550000001385,
+    "p95_ms": 83.57738099999915,
+    "amostras": 20
+  },
+  "veredito": "dentro do limite",
+  "nota": "Estourar este limite NÃO autoriza provedor LLM real nos gates. A saída é ADR avaliando orquestração ou retriever. Meta de produção com provedor real calibra-se no piloto."
+}

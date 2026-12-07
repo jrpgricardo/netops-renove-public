@@ -1,0 +1,5 @@
+{
+  "unexpected_field": true,
+  "labs": "not-a-list",
+  "status": 42
+}

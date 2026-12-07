@@ -1,0 +1,147 @@
+name: CI
+
+on:
+  push: { branches: ["**"] }
+  pull_request:
+
+permissions:
+  contents: read
+
+# O QUE ESTE CI NÃO VERIFICA, e precisa estar dito em voz alta:
+#
+# Os casos de aceitação do ISOLAMENTO DE REDE do worker (T188) NÃO rodam aqui.
+# Eles exigem controle sobre nftables, br_netfilter e a topologia de bridges do
+# host — que um runner hospedado não dá. Rodam no ambiente Linux homologado
+# (deploy/host-firewall/validate-environment.sh), e o gate automatizado depende
+# do runner self-hosted de T193.
+#
+# A suíte de integração aqui PULA esses casos e imprime o motivo no nome do
+# teste. Um CI verde neste arquivo NÃO é prova de que o worker está isolado —
+# concluir isso de um teste que não rodou foi o erro que custou três rodadas de
+# validação em 2026-08-27.
+#
+# A VALIDAÇÃO PONTA A PONTA DO mTLS (deploy/compose/tests/test_mtls_e2e.sh)
+# também NÃO roda aqui. Ela sobe a instalação inteira pelo Compose, emite a PKI
+# e assina claim pelo Transit — e o que ela prova depende dessa topologia, não
+# de um contêiner avulso. Rodá-la aproximada provaria outra coisa.
+#
+# O que ela pegou em 2026-08-29, e nenhum gate deste arquivo pegaria: a
+# identidade não atravessava do servidor TLS para a rota; a RLS impedia o evento
+# em escopo de sistema pelo papel da APLICAÇÃO (os testes gravavam pelo papel
+# dono, que não é submetido à política); e a forma do DN divergia entre o
+# `openssl` e o Node. Três defeitos de fronteira, suíte verde.
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      # Python fixado em 3.12, como o worker exige (`requires-python = "==3.12.*"`).
+      # Deixar flutuar traria um runtime que ninguém testou nesta base.
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pnpm install --frozen-lockfile
+      - name: Dependências do worker
+        run: pip install --quiet -e "apps/worker[test]" ruff
+
+      - name: Lint e tipos
+        run: pnpm --filter web lint && pnpm --filter web typecheck
+
+      # Mesmo rigor nos dois runtimes. Barato e antes de qualquer contêiner:
+      # um erro de tipo não deve custar o tempo de subir imagem.
+      # `working-directory` não é conveniência: `ruff.toml` e o `files` do
+      # `[tool.mypy]` são relativos ao diretório de trabalho. Rodados da raiz,
+      # o mypy não acha `netops_worker` e o ruff ignora o `per-file-ignores`
+      # do worker, acusando erros que não existem. Medido antes de commitar.
+      - name: Lint e tipos do worker
+        run: |
+          ruff check .
+          python -m mypy
+        working-directory: apps/worker
+        # Os mesmos dois comandos que `apps/worker/gates.sh` roda localmente.
+        # Estão repetidos aqui de propósito: separá-los do pytest deixa o CI
+        # falhar em lint antes de gastar o tempo dos testes, e o script existe
+        # para que quem roda na máquina não precise lembrar da `working-directory`.
+
+      # Princípio I — bloqueia merge que introduza segredo em código ou fixture.
+      # Roda ANTES dos testes: um segredo commitado já vazou, e falhar rápido
+      # evita que o log do CI o replique.
+      # `gitleaks dir` (mesmo comando do CLAUDE.md / gate local). A action
+      # gitleaks/gitleaks-action@v2 em pull_request chama a API de commits da
+      # PR e falha com 403 quando o token não tem pull-requests:read efetivo
+      # nas settings do repositório — sem varrer o código. A CLI não depende
+      # disso e cobre push e PR do mesmo jeito.
+      - name: Instalar gitleaks
+        run: |
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+      - name: Varredura de segredos
+        run: gitleaks dir . --no-banner --redact
+
+      # T193 / ADR-0014 — o gate real de isolamento roda no runner self-hosted
+      # (isolation.yml). Aqui só garantimos que o desenho e o workflow não foram
+      # apagados: um CI hospedado verde sem esses artefatos seria falso verde.
+      - name: Artefatos do gate de isolamento (ADR-0014)
+        run: |
+          test -f docs/adr/0014-ambiente-de-validacao-de-isolamento.md
+          test -f .github/workflows/isolation.yml
+          test -x deploy/host-firewall/validate-environment.sh
+          test -x deploy/host-firewall/tests/test_isolation.sh
+          bash -n deploy/host-firewall/netops-isolation.sh
+          bash -n deploy/host-firewall/validate-environment.sh
+          bash -n deploy/host-firewall/tests/test_isolation.sh
+
+      - name: Testes de unidade
+        run: pnpm --filter web test:unit
+
+      # Piso de 90% em identity e ingest vem do pyproject do worker, não daqui:
+      # piso declarado em dois lugares diverge no primeiro que alguém esquecer.
+      - name: Testes do worker
+        run: python -m pytest
+        working-directory: apps/worker
+
+      # Testcontainers sobe PostgreSQL real: RLS, grants da trilha e a reversão
+      # por falha de gravação (FR-047) não são demonstráveis contra dublê.
+      - name: Testes de integração
+        run: pnpm --filter web test:integration
+
+      - name: Testes de contrato e ausências declaradas
+        run: pnpm --filter web test:contract
+
+      # SC-010 — piso de plan.md: 70% global, 90% nos módulos críticos.
+      # A Constitution v1.1.0 exige piso declarado; abaixo dele não converge.
+      - name: Piso de cobertura
+        run: pnpm --filter web coverage:gate
+
+      - name: Rastreabilidade requisito <-> tarefa
+        run: pnpm --filter web trace:check
+
+      # A imagem do worker precisa CONSTRUIR no CI, e não só na máquina de quem
+      # a escreveu. O web.Dockerfile ficou quebrado desde o 1A.1 e só apareceu
+      # na primeira construção real, em 2026-08-27 — porque nunca houve uma.
+      - name: Construir a imagem do worker
+        run: docker build --target run -f deploy/compose/worker.Dockerfile .
+
+      # T063/T065 — a jornada roda contra o Next construído, com PostgreSQL e
+      # OpenBao reais, e cada tela visitada passa por axe no mesmo movimento.
+      # É a única camada que exercita renderização, formulário e cookie no
+      # navegador: foi ela que revelou o login por formulário quebrado e duas
+      # violações de acessibilidade que nenhum teste de handler alcançaria.
+      - name: Navegador para a jornada
+        run: pnpm --filter web exec playwright install --with-deps chromium
+
+      - name: Construir a aplicação
+        run: pnpm --filter web build
+        env:
+          # Valores de fachada: o build não conecta a nada, mas os módulos de
+          # fiação exigem as variáveis presentes na importação.
+          DATABASE_URL: postgres://build:build@localhost:5432/build
+          BAO_ADDR: http://localhost:8200
+          BAO_TOKEN: build
+
+      - name: Jornada ponta a ponta e acessibilidade
+        run: pnpm --filter web test:e2e

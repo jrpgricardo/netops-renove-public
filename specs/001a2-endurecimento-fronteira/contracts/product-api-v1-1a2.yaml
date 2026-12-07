@@ -1,0 +1,215 @@
+openapi: 3.1.0
+info:
+  title: API de Produto NetOps — extensão do Incremento 1A.2
+  version: "1.0.0"
+  description: |
+    ADITIVO ao product-api-v1.yaml do 1A.1. Declara APENAS as rotas que o 1A.2
+    acrescenta e a rota que ele estende. Nada aqui remove, renomeia ou estreita
+    rota existente — permanece a mesma v1, e a regra do Princípio IV continua
+    valendo: quebra exige /v2, com aprovação e nota de migração.
+
+    Por que este arquivo existe: a análise do 1A.2 encontrou cinco rotas
+    planejadas em tasks.md sem contrato e sem célula na matriz de permissão. Rota
+    sem célula é rota morta — o RBAC nega por padrão. Publicar as duas coisas
+    juntas, antes da implementação, é o que impede a funcionalidade de nascer
+    inalcançável.
+
+    Toda rota abaixo é avaliada contra contracts/rbac-matrix-1a2.md, negando por
+    padrão, e escopada pelo par session.active_org_id + session.active_env_id,
+    com Row-Level Security no banco como segunda barreira.
+
+    Ausências deliberadas, que o teste de contrato confirma:
+      - nenhuma rota deste incremento revela valor de segredo, em nenhum campo,
+        em nenhuma direção (SR-007, SR-008);
+      - não existe rota que leia a chave de assinatura da claim interna: ela vive
+        no cofre e é rotacionada, nunca lida;
+      - não existe rota de edição ou remoção de alerta: o estado transita por
+        acknowledge e resolve, e a criação é da plataforma, nunca do usuário;
+      - não existe rota que desligue a falha fechada. A tentação é óbvia para
+        quem está com o sistema parado às 3h, e por isso o caminho não existe;
+      - não existe rota de descarte de auditoria, como no 1A.1.
+
+servers:
+  - url: https://app
+    description: Superfície consumida pela interface, sob sessão
+
+security:
+  - sessionCookie: []
+
+paths:
+
+  /api/preflight:
+    post:
+      summary: Verifica se a credencial está apta, sem ler seu valor
+      description: |
+        Permissão: preflight.run. Resolvido NA APLICAÇÃO, com o cliente de cofre
+        sem caminho de leitura do 1A.1 — o worker não alcança o cofre e não
+        participa do preflight (ADR-0010, revisão de 2026-08-27).
+        Devolve os quatro desfechos distintos
+        de FR-035 — apto, referência inexistente, política negou, cofre
+        indisponível — e nunca confunde falha de certificado com
+        indisponibilidade (FR-034, SC-007).
+
+        O valor do segredo não é lido em nenhum ponto deste caminho, e a ausência
+        é verificável na trilha do próprio cofre (SR-008, SC-009).
+
+  /api/internal/audit-ingest:
+    post:
+      summary: Ingestão de eventos de auditoria originados no worker
+      description: |
+        Permissão: audit.ingest — e ela NÃO É PERMISSÃO DE USUÁRIO. Está
+        declarada aqui para que a célula da matriz encontre a rota que a
+        realiza; nenhum perfil a recebe, e a matriz a lista negada para todos.
+        Quem a porta é a IDENTIDADE DE SERVIÇO, em
+        service_identity.authorized_actions.
+
+        NÃO é rota de usuário: não aceita cookie de sessão. Autenticada por mTLS
+        e por identidade de serviço, que a APLICAÇÃO verifica contra
+        service_identity (ADR-0010). Contrato do payload em audit-ingest-v1.yaml
+        (1.2.0).
+
+        Somente-adição. O escopo do evento vem da verificação, nunca da alegação
+        do remetente: divergência grava em escopo de sistema com a divergência
+        anotada (FR-020, SR-005).
+
+  /api/retention-policies:
+    put:
+      summary: Sobrescreve o prazo de retenção por tipo de dado
+      description: |
+        ESTENDE a rota do 1A.1, que só lia o prazo padrão. Permissão:
+        retention.update. Também sob: retention.read, para a leitura na mesma
+        rota. Aceita scope_kind — audit_event, session, alert.
+
+        Prevalece sempre o prazo MAIS LONGO aplicável (FR-017). Uma sobrescrita
+        com prazo menor não encurta a retenção, e a rota responde declarando o
+        prazo efetivo em vez de fingir que aceitou. Retenção não é meio de
+        contornar imutabilidade (SR-009).
+
+        execution_record NÃO é aceito neste incremento: a entidade nasce com a
+        execução, no Incremento 2. Aceitá-lo agora seria política sobre dado que
+        não existe.
+
+  /api/alerts:
+    get:
+      summary: Lista alertas do escopo ativo, com estado de entrega
+      description: |
+        Permissão: alert.read. Inclui o estado de entrega por webhook — saiu,
+        falhou, está tentando, desistiu — porque quem investiga um alerta perdido
+        precisa saber qual dos quatro aconteceu.
+
+        Evidencia a LACUNA TEMPORAL: alertas cujo evento de auditoria ainda não
+        pôde ser gravado aparecem marcados como tal, com o intervalo em que a
+        trilha esteve fora. Uma lista que os apresentasse como qualquer outro
+        esconderia exatamente o período que o operador precisa investigar.
+
+  /api/alerts/{id}/acknowledge:
+    post:
+      summary: Marca o alerta como reconhecido
+      description: |
+        Permissão: alert.acknowledge. A transição é auditada na MESMA transação
+        (FR-047) — um reconhecimento sem registro não prova que alguém viu.
+
+  /api/alerts/{id}/resolve:
+    post:
+      summary: Marca o alerta como resolvido
+      description: |
+        Permissão: alert.resolve, mais estreita que acknowledge: resolver encerra
+        a contagem de indisponibilidade que alimenta FR-041 e SC-012. Auditada na
+        mesma transação.
+
+  /api/webhooks:
+    get:
+      summary: Lista os destinos de alerta do par organização e ambiente
+      description: "Permissão: webhook.manage. Nunca devolve o segredo de assinatura — apenas a referência no cofre."
+    post:
+      summary: Cria destino de alerta
+      description: |
+        Permissão: webhook.manage — própria, e NÃO org.update. Apontar para onde
+        a plataforma inicia conexão de saída é risco distinto de editar a
+        organização; misturá-los daria, a quem corrige um fuso, a capacidade de
+        redirecionar alertas.
+
+        HTTPS obrigatório e validação contra a allowlist da instalação
+        (ADR-0011). Esta é a primeira saída de rede iniciada pela plataforma, e um
+        webhook apontado para qualquer host é exfiltração com outro nome.
+    put:
+      summary: Edita ou desativa destino de alerta
+      description: "Permissão: webhook.manage. Auditada."
+
+  /api/maintenance-windows:
+    get:
+      summary: Lista as janelas de manutenção declaradas do par organização e ambiente
+      description: |
+        Permissão: maintenance.read. Separada de maintenance.declare: quem lê a
+        disponibilidade precisa ver o que a explica — uma métrica de 99,9% sem a
+        janela que a produziu é um número que ninguém consegue conferir. Ver a
+        explicação não é poder escrevê-la.
+
+        Devolve início, fim, quem declarou, quando declarou e o motivo. O
+        "quando declarou" não é enfeite: é ele que permite distinguir a janela
+        legítima daquela que tentou ser criada depois do fato.
+    post:
+      summary: Declara uma janela de manutenção
+      description: |
+        Permissão: maintenance.declare — somente Administrador de Plataforma.
+        Declarar janela EXCLUI indisponibilidade do cálculo da meta (ADR-0012), e
+        isso é poder sobre o número que mede a própria plataforma.
+
+        A janela precisa ser declarada ANTES de começar. A regra é imposta pelo
+        BANCO (CHECK declared_at <= starts_at), e não apenas pela aplicação:
+        excluída retroativamente, a manutenção vira desculpa, e uma métrica que
+        se ajusta depois do fato não mede nada.
+
+        Auditada na mesma transação (FR-047).
+    delete:
+      summary: Exclui uma janela de manutenção declarada
+      description: |
+        Permissão: maintenance.declare. Excluir a janela devolve o período ao
+        cálculo — a operação AUMENTA a indisponibilidade medida, e por isso é
+        auditada como as demais, com o estado anterior no registro.
+
+  /api/availability:
+    get:
+      summary: Disponibilidade na janela operacional acordada
+      description: |
+        Permissão: health.read. Quem acompanha a saúde dos componentes é quem
+        precisa saber se a meta está sendo cumprida — é a mesma pergunta, num
+        horizonte maior que o instante.
+
+        Devolve a disponibilidade do plano de controle (meta 99%) e da trilha
+        (99,9%), com o orçamento de erro restante, o tempo fora da janela — que
+        não conta para a meta mas aparece no histórico — e o que foi excluído por
+        manutenção declarada, com quem declarou.
+
+        A JANELA VIAJA JUNTO do resultado: uma mudança futura de janela ou de
+        fuso não pode reinterpretar o que já foi medido. `janela=24x7` é opt-in
+        explícito porque a diferença não é cosmética — 99,9% em 8x5 são cerca de
+        13 minutos por trimestre; em 24x7, cerca de 2 (ADR-0012).
+
+  /api/health/components:
+    get:
+      summary: Saúde dos quatro componentes e do tempo
+      description: |
+        ESTENDE a rota do 1A.1. Permissão: health.read. Reporta cofre, worker,
+        banco e trilha, cada um com estado e momento da última verificação, mais
+        o componente tempo — ok, deriva ou desconhecido.
+
+        tempo é estado PRÓPRIO, distinto de falha de certificado: com mTLS,
+        relógio adiantado produz "certificado ainda não válido", e apresentar as
+        duas causas igual mandaria o operador renovar um certificado válido
+        enquanto o problema é NTP (ADR-0012).
+
+        A rota NÃO executa escrita a cada acesso: a sondagem de persistência é
+        processo interno, e esta rota lê o resultado mais recente.
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: netops_session
+    mutualTLS:
+      type: mutualTLS
+      description: |
+        Exclusivo de /api/internal/*. Certificado emitido pela CA interna, com a
+        identidade verificada contra service_identity pela aplicação.

@@ -1,0 +1,5 @@
+{
+  "description": "Unauthorized",
+  "code": 401,
+  "hint": "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.synthetic.lab"
+}

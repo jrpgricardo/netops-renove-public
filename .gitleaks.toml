@@ -1,0 +1,47 @@
+# Configuração da varredura de segredos.
+#
+# Estende o conjunto de regras padrão — nenhuma regra é enfraquecida, e nenhum
+# achado de código nosso é silenciado. O que este arquivo faz é uma coisa só:
+# tirar da varredura os diretórios de ARTEFATO, que não são versionados e cujo
+# conteúdo a gente não escreve.
+#
+# Por que isso é necessário: `gitleaks dir .` varre o disco, não o índice do
+# git. O `.gitignore` não o alcança. Sem estas exclusões, um `next build`
+# deixado no diretório faz a varredura acusar as chaves de pré-visualização que
+# o próprio Next gera a cada build — ruído que ensina a ignorar o gate, que é
+# como um gate morre.
+#
+# A regra de ouro continua valendo: exceção por CAMINHO DE ARTEFATO, nunca por
+# padrão de segredo. Um segredo real dentro de `apps/web/lib` continua sendo
+# achado, e nenhuma linha aqui pode mudar isso.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Artefatos de build e dependências — gerados, não versionados"
+paths = [
+  '''\.next/''',
+  '''node_modules/''',
+  '''coverage/''',
+  '''dist/''',
+  '''build/''',
+  '''test-results/''',
+  '''playwright-report/''',
+  '''\.turbo/''',
+  # PKI interna gerada por deploy/compose/pki/issue.sh (T103, ADR-0010).
+  # Chave e certificado de verdade, gerados em execução e nunca versionados —
+  # e `gitleaks dir .` varre o disco, não o índice, então o .gitignore não os
+  # alcança. Exclusão POR CAMINHO DE ARTEFATO: as regras seguem intactas, e um
+  # segredo em qualquer outro lugar continua sendo achado.
+  '''deploy/compose/pki/ca\.(crt|key|srl)''',
+  '''deploy/compose/pki/(app|worker|awx-lab)\.(crt|key)''',
+  # `.env` do Compose na VM de validação: gerado localmente, gitignored,
+  # excluído/protegido pelo sync (T474). `gitleaks dir` varre o disco — sem
+  # esta linha o gate acusa senhas/tokens de lab e ensina a ignorar o gate.
+  # Exceção POR CAMINHO; regras de padrão intactas (docs/incidents/2026-08-31-…).
+  '''deploy/compose/\.env$''',
+  '''deploy/compose/\.env\..*''',
+  # Pasta de segredos de laboratório gerada no disco (.gitignore)
+  '''secrets/''',
+]

@@ -1,0 +1,148 @@
+openapi: 3.1.0
+info:
+  title: Worker — contrato interno v2 (Incremento 1A.2)
+  version: "2.0.0"
+  description: |
+    Fronteira de confiança entre a camada de aplicação e o serviço que, a partir
+    do Incremento 2, acessará equipamentos. Contrato versionado no caminho
+    (Princípio IV): esta é a v2, e a mudança que a exigiu é INCOMPATÍVEL.
+
+    POR QUE EXISTE UMA v2 (ADR-0010, revisão de isolamento de 2026-08-27):
+    a v1 publicava /v1/preflight no worker, com o worker consultando o cofre.
+    O worker deixou de alcançar o cofre — sem rota de rede, sem token, sem
+    BAO_ADDR, sem variável de ambiente — e o preflight passou para a APLICAÇÃO,
+    que já tem cliente de cofre sem caminho de leitura desde o 1A.1.
+    Remover uma rota publicada é quebra de compatibilidade, e quebra exige /v2.
+    Não se refina uma v1 para fazê-la desaparecer: a numeração existe para que a
+    mudança seja visível, e não para ser contornada quando dá trabalho.
+
+    RELAÇÃO COM A v1: probe-v1.yaml (1.1.0) fica PRESERVADO E INALTERADO como
+    contrato legado. Está DEPRECIADO: não recebe consumidor novo, nenhuma
+    implementação do 1A.2 o usa, e o worker deste incremento serve apenas a v2.
+    Sua remoção do repositório é decisão FUTURA e explícita de depreciação — não
+    acontece por efeito colateral deste incremento.
+
+    ESCOPO DESTE INCREMENTO: o canal autenticado, e nada além dele. NÃO existe
+    aqui nenhuma operação que abra conexão com equipamento, e NÃO existe operação
+    de preflight — ela vive na aplicação.
+
+    Invariantes:
+    - Nenhum campo transporta valor de segredo, em nenhuma direção.
+    - O worker NÃO alcança o cofre: sem rota de rede, sem token, sem BAO_ADDR,
+      sem variável de ambiente, sem arquivo montado. A ausência de leitura de
+      segredo deixa de ser garantida por política de mínimo privilégio e passa a
+      ser garantida por CONSTRUÇÃO — não há o que afrouxar numa madrugada de
+      incidente (SR-008).
+    - A saída do worker na rede interna alcança APENAS a aplicação, em web:3443.
+    - NENHUMA operação deste incremento resolve o valor de um segredo (SR-008).
+      A verificação de conector, primeira a resolver valor, chega com o 1B — e
+      mesmo lá o valor não cruza a fronteira de volta.
+    - O worker não acessa o banco. Suas recusas chegam à trilha pelo contrato
+      audit-ingest-v1 (ADR-0007, ADR-0013).
+
+    Autenticação de serviço (FR-032, FR-033, ADR-0010):
+    - mTLS. O worker só aceita conexão de cliente cujo certificado é emitido pela
+      CA interna da instalação; encerra o handshake caso contrário.
+    - Os certificados são emitidos ANTES do docker compose up e montados em
+      SOMENTE LEITURA. Nenhum contêiner emite a própria identidade.
+    - O worker valida APENAS a cadeia mTLS. Ele NÃO consulta service_identity: a
+      tabela vive no PostgreSQL, e FR-019 proíbe o worker de acessar o banco.
+    - Quem verifica a identidade de serviço contra service_identity — subject DN,
+      fingerprint, estado e ações autorizadas — é a APLICAÇÃO, antes de chamar.
+    - A aplicação apresenta o resultado dessa verificação em uma claim interna
+      assinada e de curta duração (X-Service-Claim). O worker valida assinatura,
+      expiração e audiência antes de qualquer trabalho.
+    - O worker NUNCA confia em org_id, environment_id ou permissão que chegue
+      solta no corpo. A claim é a única fonte de escopo e autorização do lado do
+      worker.
+
+servers:
+  - url: https://worker:8443
+    description: Rede interna da instalação, não exposta ao operador, mTLS obrigatório
+
+security:
+  - mutualTLS: []
+
+paths:
+  /v2/capabilities:
+    get:
+      summary: Tipos de autenticação reconhecidos por esta versão do worker
+      operationId: getCapabilities
+      parameters:
+        - name: X-Correlation-Id
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Service-Claim
+          in: header
+          required: true
+          description: |
+            Claim interna assinada e de curta duração, emitida pela aplicação
+            depois de verificar a identidade de serviço contra service_identity
+            (ADR-0010). Ausente, expirada, com audiência errada ou com assinatura
+            inválida resulta em 401 — nunca em execução com escopo do corpo.
+          schema: { $ref: "#/components/schemas/ServiceClaim" }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Capability" }
+        "401": { description: Claim ausente, expirada, de audiência errada ou com assinatura inválida }
+        "403": { description: Identidade de serviço não autorizada para esta operação, conforme a claim }
+
+  /healthz:
+    get:
+      summary: Saúde do worker
+      description: |
+        Alimenta FR-038 e FR-039, e é por aqui que o painel de saúde enxerga o
+        worker. NÃO reporta o cofre: desde a v2 o worker não o alcança, e
+        reportar uma dependência que ele não tem seria estado inventado.
+        Quem reporta o cofre é a aplicação.
+
+        Exige mTLS como todo o resto. Uma sonda que não exigisse certificado
+        seria superfície não autenticada num serviço cuja razão de existir é ser
+        autenticado (ADR-0010).
+      operationId: health
+      responses:
+        "200": { description: Operacional }
+        "503": { description: Worker indisponível }
+
+components:
+  securitySchemes:
+    mutualTLS:
+      type: mutualTLS
+      description: |
+        Certificado de cliente emitido pela CA interna (FR-032). O worker valida a
+        cadeia; a verificação da identidade contra service_identity (FR-033) é da
+        aplicação, e chega ao worker pela claim assinada (ADR-0010).
+        Falha de certificado é classificada como erro_tls_certificado, NUNCA como
+        indisponibilidade (FR-034).
+
+  schemas:
+
+    ServiceClaim:
+      type: string
+      description: |
+        Token compacto assinado pela aplicação, de curta duração. Transporta a
+        identidade JÁ VERIFICADA, e nada mais que isso. Nenhum valor de segredo,
+        em nenhum campo (SR-008). Conteúdo declarado:
+          identity   — nome da identidade de serviço verificada
+          actions    — ações permitidas a ela, do authorized_actions da tabela
+          scope      — org_id e environment_id QUANDO verificáveis; ausente quando
+                       a operação não tem escopo de tenant. Ausente NÃO significa
+                       "qualquer escopo": significa escopo de sistema.
+          correlation_id — costura com a trilha e o log
+          aud        — audiência: o worker desta instalação
+          exp        — expiração curta; o worker recusa fora dela
+        A chave de assinatura vive no cofre e é rotacionada, nunca lida para
+        inspeção. Quem a usa é a APLICAÇÃO, que assina; o worker apenas verifica,
+        com o material público, e não alcança o cofre.
+
+    Capability:
+      type: object
+      properties:
+        auth_method: { type: string, enum: [ssh_password, ssh_key, api_token, https_basic] }
+        supported: { type: boolean }
+        notes: { type: string }

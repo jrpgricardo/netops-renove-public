@@ -1,0 +1,15 @@
+-- T070 · Escrita da política de retenção pela aplicação (FR-016).
+--
+-- A migração 0004 concedeu apenas SELECT, porque naquele momento o prazo era
+-- só lido. FR-016 trata o prazo como algo que a ORGANIZAÇÃO define, e definir
+-- exige escrever.
+--
+-- INSERT e UPDATE, sem DELETE: remover a política não é uma operação que o
+-- requisito descreve, e a ausência do prazo específico já tem significado
+-- próprio — a organização passa a herdar o padrão. Um DELETE disponível
+-- convidaria a "limpar" a política como se fosse o mesmo que voltar ao
+-- padrão, e o registro de que houve uma decisão se perderia junto.
+--
+-- A RLS de 0004 continua valendo: `retention_scope` escopa por organização, e
+-- o WITH CHECK impede gravar política de outro tenant.
+GRANT INSERT, UPDATE ON retention_policy TO netops_app;

@@ -1,0 +1,42 @@
+# Sobreposição de validação de RECONCILIAÇÃO NAUTOBOT (T533). Nunca em instalação real.
+#
+# Mesma mecânica do conector simulado (1B): rede `netops-cliente`, gateway
+# 172.31.241.1 e porta publicada para contornar o DROP do Docker 29.
+#
+# Uso:
+#   docker compose -f docker-compose.yml -f docker-compose.testes.yml \
+#     -f docker-compose.reconciliacao-testes.yml up -d
+services:
+  sim-nautobot:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/worker.Dockerfile
+      target: test
+    command:
+      [
+        "python",
+        "/app/simuladores/nautobot_inventory_sim.py",
+        "8444",
+        "--tls",
+        "/etc/netops/pki/simulador.crt",
+        "/etc/netops/pki/simulador.key",
+      ]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./pki/simulador.crt:/etc/netops/pki/simulador.crt:ro
+      - ./pki/simulador.key:/etc/netops/pki/simulador.key:ro
+    ports: ["18444:8444"]
+    networks:
+      netops-cliente:
+        ipv4_address: 172.31.242.11
+
+  web:
+    environment:
+      CONNECTOR_ALLOWLIST: 172.31.241.1
+
+  worker:
+    environment:
+      SSL_CERT_FILE: /etc/netops/pki/ca.crt

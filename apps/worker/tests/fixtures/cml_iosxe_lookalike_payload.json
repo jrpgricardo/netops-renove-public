@@ -1,0 +1,10 @@
+{
+  "version": "2.10.0+build.13",
+  "ready": true,
+  "features": [],
+  "reported_hostname": "R1-CML-NODE",
+  "os_version": "17.09.04a",
+  "serial_number": "FCW0000LOOKALIKE",
+  "interface_count": 4,
+  "show_version": "Cisco IOS XE Software, Version 17.09.04a"
+}

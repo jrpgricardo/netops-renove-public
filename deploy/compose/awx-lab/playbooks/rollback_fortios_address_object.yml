@@ -1,0 +1,67 @@
+---
+# Rollback catalogado — FortiOS firewall.address (F2 · simulador).
+# Compensação = DELETE do objeto **somente** com ownership/correlation
+# matching (`netops-f2:<correlation>`). Playbook DEDICADO — não reaproveita
+# `lab_fortios_address_object.yml`. Idempotente se já ausente após checagem
+# de ownership no pedido.
+#
+# Vars: name, correlation_id (obrigatórios).
+
+- name: Rollback · FortiOS firewall.address
+  hosts: lab_fortios_address_object
+  gather_facts: false
+  vars:
+    correlation_sanitised: "{{ correlation_id | regex_replace('[^A-Za-z0-9_-]', '') }}"
+    ownership_marker: "netops-f2:{{ correlation_sanitised }}"
+
+  tasks:
+    - name: Validar parâmetros do catálogo
+      ansible.builtin.assert:
+        that:
+          - name is defined and (name | string) is match('^netops-lab-[A-Za-z0-9]')
+          - (name | string | length) <= 74
+          - correlation_id is defined and correlation_id | string | length > 0
+          - correlation_sanitised | length > 0
+          - policyid is not defined
+          - srcintf is not defined
+          - dstintf is not defined
+          - nat is not defined
+          - route is not defined
+          - vdom is not defined
+          - vdom_write is not defined
+        fail_msg: "parametro_invalido_rollback_fortios_address_object"
+
+    - name: Remover address object (só com ownership)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ fortios_sim_port }}/api/v2/cmdb/firewall/address/{{ name }}"
+        method: DELETE
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        body_format: json
+        body:
+          comment: "{{ ownership_marker }}"
+          netops_correlation: "{{ correlation_sanitised }}"
+        status_code: [200, 403, 404, 500]
+      register: aplicacao
+      no_log: true
+
+    - name: Falhar se ownership recusou ou simulador falhou
+      ansible.builtin.fail:
+        msg: "falha_rollback_fortios_address_object"
+      when: aplicacao.status not in [200, 404]
+
+    - name: Pós-checagem — confirmar ausente (somente GET)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ fortios_sim_port }}/api/v2/cmdb/firewall/address/{{ name }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        status_code: [200, 404]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar address ausente (404)
+      ansible.builtin.assert:
+        that:
+          - pos_check.status == 404
+        fail_msg: "rollback_nao_convergiu_fortios_address_object"

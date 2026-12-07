@@ -1,0 +1,15 @@
+{
+  "name": "netops",
+  "private": true,
+  "packageManager": "pnpm@9.12.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test:contract": "pnpm --filter web test:contract",
+    "coverage:gate": "pnpm --filter web coverage:gate",
+    "trace:check": "pnpm --filter web trace:check",
+    "scan:secrets": "gitleaks dir . --no-banner",
+    "worker:gates": "apps/worker/gates.sh"
+  }
+}

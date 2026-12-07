@@ -1,0 +1,4 @@
+# Pin exato — reprodutibilidade do laboratório (D-6-12 A).
+# Simuladores: ansible.builtin.uri + connection local.
+# HW CML IOS-XE: ansible.builtin.command + openssh/sshpass (imagem).
+ansible-core==2.17.6

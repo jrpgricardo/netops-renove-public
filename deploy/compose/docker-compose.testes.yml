@@ -1,0 +1,83 @@
+# Sobreposição de VALIDAÇÃO (T333/T334). NUNCA sobe em instalação real.
+#
+# Existe como arquivo separado, e não como `profiles:` no compose principal,
+# porque ela **afrouxa a confiança de TLS do worker de propósito**: aponta o
+# `SSL_CERT_FILE` para a CA interna, para que o conector simulado — emitido por
+# essa CA — valide. Numa instalação real isso seria o contrário do que se quer:
+# o worker precisa confiar nas autoridades públicas que os Nautobot dos clientes
+# usam, e confiar SÓ na CA interna recusaria todos eles.
+#
+# Uma opção assim não pode ficar a um `--profile` de distância de quem opera. Em
+# arquivo separado, subi-la exige escrever o nome do arquivo de validação — e
+# quem escreve, sabe.
+#
+# ## A rede do simulado é SEPARADA, e isso é o ponto
+#
+# O Nautobot de um cliente não fica na rede de borda da plataforma. Se o simulado
+# morasse em `netops-edge`, alcançá-lo seria tráfego DENTRO da bridge — e o teste
+# de egress provaria outra coisa, porque a regra `sem-egress` nem seria
+# consultada. Em `netops-cliente`, o worker precisa SAIR da própria bridge para
+# chegar nele, que é exatamente o caminho que a allowlist do host governa.
+#
+# O worker NÃO é ligado a essa rede: ele a alcança por roteamento, por endereço
+# IP, como alcançaria a rede de um cliente de verdade.
+#
+# Uso:
+#   docker compose -f docker-compose.yml -f docker-compose.testes.yml up -d
+services:
+  simulador:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/worker.Dockerfile
+      target: test
+    command: ["python", "/app/simuladores/servidor.py", "8443",
+              "--tls", "/etc/netops/pki/simulador.crt", "/etc/netops/pki/simulador.key"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./pki/simulador.crt:/etc/netops/pki/simulador.crt:ro
+      - ./pki/simulador.key:/etc/netops/pki/simulador.key:ro
+    # A porta é publicada no host, e a razão é mecânica, não de conveniência.
+    #
+    # O Docker 29 protege o IP de todo contêiner com um `DROP` na tabela `raw`
+    # (`!<bridge-dele> -d <ip-dele>`), que roda ANTES do FORWARD. Alcançar
+    # 172.31.242.10 direto de outra bridge é impossível por decisão do Docker, e
+    # nenhuma regra nossa na DOCKER-USER chega a ser consultada — o sintoma é
+    # tempo limite em toda verificação.
+    #
+    # Publicando, o worker fala com `172.31.241.1:18443` (o gateway da própria
+    # bridge). Em `raw` o destino ainda é o host, então o DROP não casa; o DNAT
+    # reescreve para o contêiner; e aí sim o pacote é ROTEADO para a outra bridge
+    # e passa pelas nossas regras.
+    #
+    # Num conector de cliente de verdade não há NAT nenhum: o endereço do
+    # `base_url` é o destino, e a allowlist nomeia esse mesmo CIDR. O desvio
+    # existe só porque aqui as duas pontas moram na mesma máquina.
+    ports: ["18443:8443"]
+    # Endereço FIXO: a allowlist do host é por CIDR e porta, e o certificado
+    # precisa declarar o IP no SAN. Um endereço que muda a cada `up` faria a
+    # regra de firewall e o certificado deixarem de casar em silêncio.
+    networks:
+      netops-cliente:
+        ipv4_address: 172.31.242.10
+
+  worker:
+    environment:
+      # Só nesta sobreposição. Ver o cabeçalho: em produção o worker usa o
+      # armazenamento de autoridades do sistema.
+      SSL_CERT_FILE: /etc/netops/pki/ca.crt
+
+networks:
+  netops-cliente:
+    driver: bridge
+    driver_opts:
+      # Nome FIXO, como as outras duas: sem isso o Linux gera `br-<id>`, o id
+      # muda quando a rede é recriada, e a regra de firewall que casa pela
+      # interface deixa de casar — em silêncio, que é o pior jeito de um
+      # isolamento cair.
+      com.docker.network.bridge.name: netops-cliente0
+    ipam:
+      config:
+        - subnet: 172.31.242.0/24

@@ -1,0 +1,58 @@
+---
+description: Obrigar leitura das fontes permanentes NetOps antes de alterar código
+alwaysApply: true
+---
+
+# Fontes permanentes — NetOps
+
+`CLAUDE.md` na raiz do repositório é **instrução obrigatória e permanente** deste projeto. Vale para todo agente, em toda sessão. Não é opcional, não é contexto de fundo e não cede a atalho, conveniência ou pedido implícito.
+
+Antes de alterar código, leia e obedeça, nesta ordem prática:
+
+1. `CLAUDE.md` — **Autonomia de Laboratório**, paradas, segurança, ambientes, gates e Git.
+2. `.specify/memory/constitution.md` — princípios; violação sem ADR aprovado bloqueia integração.
+3. `specs/` do incremento corrente (`spec.md`, `plan.md`, `tasks.md`, `contracts/`).
+4. `docs/adr/` — decisões arquiteturais aplicáveis à mudança.
+5. `docs/backlog.md` — itens abertos, adiados e o que deve acompanhar a entrega.
+6. `docs/runbooks/topologia-vms-netops.md` — inventário oficial de VMs (hostname, IP, função) e regras de uso.
+
+Em conflito, aplique a hierarquia definida em `CLAUDE.md`: Constitution → PRD → spec → contratos → ADR.
+
+Não copie segredos, valores de cofre, `.env` nem material de credencial para esta regra, para o chat ou para o código. A aplicação não tem caminho geral de leitura de segredo; exceção só com ADR aprovado. **Nunca** copiar `.env`, credenciais, volumes ou certificados entre VMs.
+
+## Autonomia de Laboratório
+
+**Autorizado pela Política de Autonomia de Laboratório**, desde que o alvo esteja declarado como laboratório e os guardas técnicos sejam respeitados (`CLAUDE.md`).
+
+Labs autorizados: RB5009 lab · `.80` · `.81` · `.82` · `.83` · `.84` (só se marcado demo/lab) · CML `.85` · Forti `.86` · simuladores / AWX Lab / Compose / Testcontainers / bancos isolados.
+
+Nestes labs o agente **pode** (sem “aguardar PM” repetitivo): credenciais RO/WRITE lab via fluxo seguro; dispositivos lab; allowlists temporárias + trap; sessões de escrita; AWX/playbooks homologados; VLANs/regras/rollbacks lab; Compose/migrações/testes; backups lab; 3+1/E2E/evidências; **commits** após gates verdes (salvo revisão manual pedida).
+
+**SC-134** na RB5009 lab é executável sob esta política com WRITE separada, dual-allowlist `.82`+`.81`, sessão server-side, playbook HW, pré/pós-check, 3+1, evidência e cleanup.
+
+## Topologia de VMs (obrigatória)
+
+Inventário e regras completas: `docs/runbooks/topologia-vms-netops.md`.
+
+| VM | IP | Função |
+|---|---|---|
+| netops-integration | 10.0.2.80 | integração, RLS, Testcontainers e coverage |
+| netops-e2e-lab | 10.0.2.81 | Compose AWX Lab, simuladores, mTLS, Playwright/E2E e axe |
+| lab-a | 10.0.2.82 | desenvolvimento principal |
+| lab-b | 10.0.2.83 | segunda trilha independente |
+| netops-services | 10.0.2.84 | demonstração/piloto — lab só se marcado demo/lab |
+| netops-cml-free | 10.0.2.85 | laboratório Cisco CML (Linux) |
+| netops-fortigate-lab | 10.0.2.86 | FortiGate-VM (**appliance** FortiOS; não Ubuntu) |
+
+Regras que o agente não pode contornar:
+
+- desenvolvimento RouterOS lab tipicamente em `.82` + AWX escrita em `.81`;
+- testes pesados **não** simultâneos em `.80` e `.81`;
+- cada VM **Linux** NetOps tem Git clone, `.env`, Compose, volumes, redes, bancos e PKI próprios;
+- **exceção `.86`**: appliance — sem SSH `ubuntu@`, sem Git/Compose/OpenBao na Forti; cofre/UI em `.82`/`.81` (D-F-04);
+- declarar VMs autorizadas (lab) vs proibidas (produção / não declaradas);
+- SC-134 ≠ SC-134-R; evidência só stub sanitizado em `docs/ops/evidence/`;
+- produção, cliente, Internet pública, prune/`down -v`/reset/reboot, revelação de segredo: **parar e pedir decisão**;
+- evidências: nunca versionar senha, token, `.env`, PEM, JWT/API Forti/CML, FP TLS completo, IP de bancada ou dump bruto.
+
+Merge e push **nunca** automáticos. Commit local após gates verdes: permitido sob Autonomia de Laboratório, salvo pedido de revisão manual.

@@ -1,0 +1,70 @@
+{
+  "versao_canonica": 1,
+  "vetores": [
+    {
+      "nome": "minimo",
+      "evento": {
+        "action": "worker.identity_rejected",
+        "outcome": "negado",
+        "occurred_at": "2026-08-29T10:00:00.000Z",
+        "correlation_id": "c-1"
+      },
+      "forma_canonica": "{\"action\":\"worker.identity_rejected\",\"correlation_id\":\"c-1\",\"occurred_at\":\"2026-08-29T10:00:00.000Z\",\"outcome\":\"negado\",\"params_masked\":{}}",
+      "payload_hash": "3063a09e89f2313816c5717ac67978fc711dc11fb3be648462f5df17a60d878b"
+    },
+    {
+      "nome": "com_params",
+      "evento": {
+        "action": "worker.identity_rejected",
+        "outcome": "negado",
+        "occurred_at": "2026-08-29T10:00:00.000Z",
+        "correlation_id": "c-2",
+        "params_masked": {
+          "reason": "impressao_divergente",
+          "subject_dn": "CN=worker-1"
+        }
+      },
+      "forma_canonica": "{\"action\":\"worker.identity_rejected\",\"correlation_id\":\"c-2\",\"occurred_at\":\"2026-08-29T10:00:00.000Z\",\"outcome\":\"negado\",\"params_masked\":{\"reason\":\"impressao_divergente\",\"subject_dn\":\"CN=worker-1\"}}",
+      "payload_hash": "57f551ca520185488aad6066a40be26fd36fe6d37a7b14d2cc9e76bdbe4dff8f"
+    },
+    {
+      "nome": "fuso_deslocado",
+      "evento": {
+        "action": "worker.identity_rejected",
+        "outcome": "negado",
+        "occurred_at": "2026-08-29T07:00:00.000-03:00",
+        "correlation_id": "c-1"
+      },
+      "forma_canonica": "{\"action\":\"worker.identity_rejected\",\"correlation_id\":\"c-1\",\"occurred_at\":\"2026-08-29T10:00:00.000Z\",\"outcome\":\"negado\",\"params_masked\":{}}",
+      "payload_hash": "3063a09e89f2313816c5717ac67978fc711dc11fb3be648462f5df17a60d878b"
+    },
+    {
+      "nome": "nulos_e_ausentes",
+      "evento": {
+        "action": "worker.identity_rejected",
+        "outcome": "negado",
+        "occurred_at": "2026-08-29T10:00:00.000Z",
+        "correlation_id": "c-3",
+        "target_type": null,
+        "target_id": "roteador-7",
+        "params_masked": {}
+      },
+      "forma_canonica": "{\"action\":\"worker.identity_rejected\",\"correlation_id\":\"c-3\",\"occurred_at\":\"2026-08-29T10:00:00.000Z\",\"outcome\":\"negado\",\"params_masked\":{},\"target_id\":\"roteador-7\"}",
+      "payload_hash": "cfc734a1d010dec49cb777594765cf09e140d562916c16b9bf0830f45cca3a81"
+    },
+    {
+      "nome": "acentos_e_unicode",
+      "evento": {
+        "action": "worker.identity_rejected",
+        "outcome": "negado",
+        "occurred_at": "2026-08-29T10:00:00.000Z",
+        "correlation_id": "correlação-é-ção",
+        "params_masked": {
+          "reason": "não-autorizado"
+        }
+      },
+      "forma_canonica": "{\"action\":\"worker.identity_rejected\",\"correlation_id\":\"correlação-é-ção\",\"occurred_at\":\"2026-08-29T10:00:00.000Z\",\"outcome\":\"negado\",\"params_masked\":{\"reason\":\"não-autorizado\"}}",
+      "payload_hash": "f673cdb7c7732c81a833c44feaa6d98e2cd823c787560150560838d031b78b58"
+    }
+  ]
+}

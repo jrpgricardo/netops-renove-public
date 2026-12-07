@@ -1,0 +1,148 @@
+[project]
+name = "netops-worker"
+version = "0.1.0"
+description = "Worker NetOps — segundo runtime, atrás da fronteira autenticada (ADR-0010)"
+requires-python = "==3.12.*"
+dependencies = [
+  "fastapi>=0.115,<0.116",
+  "uvicorn[standard]>=0.32,<0.33",
+  "pydantic>=2.9,<3",
+  # Verificação Ed25519 da claim interna (T122). Só o lado PÚBLICO: o worker
+  # confere assinatura, nunca assina — a chave privada não sai do cofre.
+  "cryptography>=43,<46",
+  # Cliente HTTP com controle explícito do SSLContext (T148). O mTLS exige
+  # apresentar certificado e verificar o do servidor; `requests` não dá acesso
+  # ao contexto com a mesma clareza.
+  "httpx>=0.27,<0.29",
+  "paramiko>=3.5,<4",
+  # NAPALM 5.2.0 (0052). A imagem do worker instala esta lista com `pip install .`.
+  "napalm==5.2.0",
+  # Driver community RouterOS (mapeado em napalm_facts: routeros→ros).
+  "napalm-ros==1.6.1",
+  # Análise Batfish real (PRD aceitação): snapshots efêmeros no worker.
+  "pybatfish==2026.9.17.3748",
+  # Orquestração do conjunto (0052). O inventário vem do NetOps, não de arquivo externo.
+  "nornir==3.5.0",
+  "redis>=5.0,<6",
+]
+
+# NÃO declarar driver de PostgreSQL nem cliente de cofre aqui.
+# FR-019 proíbe o worker de acessar o banco, e a revisão de isolamento de
+# 2026-08-27 (ADR-0010) tirou dele qualquer caminho até o OpenBao. As duas
+# ausências são verificadas por teste em T128 e T130 — esta lista é o primeiro
+# lugar onde elas poderiam ser desfeitas sem ninguém notar.
+# ADR-0030 / W6-CorteB: também sem cliente AWX e sem superfície automation_* —
+# ver tests/test_no_automation_awx.py (T933/T934).
+
+[project.optional-dependencies]
+test = [
+  "pytest>=8.3,<9",
+  "pytest-cov>=5.0,<6",
+  "mypy>=1.13,<2",
+]
+# napalm-fortios 0.4.1 usa `pip.req` no setup.py e quebra o build no pip
+# moderno (CI/PEP517). Extra separado: instalar em lab quando houver wheel
+# utilizável; testes já fazem skip em ImportError. Mapa fortios→fortios
+# permanece em napalm_facts.
+community_fortios = [
+  "napalm-fortios==0.4.1",
+]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["netops_worker*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+  "--cov=netops_worker/identity",
+  "--cov=netops_worker/ingest",
+  # T330 · Os módulos de conector do 1B: classificação e sanitização. A
+  # sanitização é o que impede credencial, token e caminho interno de deixarem
+  # o processo Python — um ramo não exercitado aqui é um vazamento que ninguém
+  # testou.
+  "--cov=netops_worker/connectors",
+  "--cov=netops_worker/devices",
+  "--cov=netops_worker/redis",
+  "--cov=netops_worker/server.py",
+  "--cov-report=term-missing",
+  "--cov-fail-under=90",
+]
+
+# O simulado de conector (T317) vive fora do pacote: ele é copiado para
+# `/app/simuladores` só no estágio de teste da imagem, e o teste o alcança por
+# `sys.path`. Não há stub a resolver porque não há dependência de produção — o
+# alvo é nomeado, e não um `ignore_missing_imports` geral que apagaria erros
+# reais de import em todo o resto.
+[[tool.mypy.overrides]]
+module = "servidor"
+ignore_missing_imports = true
+
+# paramiko não publica stubs no pacote; tipos vivem em types-paramiko (opcional).
+[[tool.mypy.overrides]]
+module = "paramiko"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "paramiko.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "napalm"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "napalm.*"
+ignore_missing_imports = true
+
+# Drivers community (fortios/ros) — sem stubs públicos.
+[[tool.mypy.overrides]]
+module = "napalm_fortios"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "napalm_fortios.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "napalm_ros"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "napalm_ros.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "nornir.*"
+ignore_missing_imports = true
+
+# pybatfish não publica stubs tipados úteis para Session/questions remotas.
+[[tool.mypy.overrides]]
+module = "pybatfish"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "pybatfish.*"
+ignore_missing_imports = true
+
+[tool.coverage.report]
+# Piso de 90% nos módulos de risco crítico do worker (Constitution, plan.md).
+# `preflight` NÃO consta: saiu do worker na revisão de 2026-08-27 e não é
+# módulo dele. Piso declarado sem gate correspondente não é piso — por isso o
+# limiar vive no addopts acima, e não só na prosa.
+fail_under = 90
+show_missing = true
+exclude_also = ["if TYPE_CHECKING:"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["netops_worker", "tests"]
+# `tests/` não é pacote (não tem `__init__.py`, e criar um mudaria como o pytest
+# resolve o `conftest`). Sem isto, o mypy vê `conftest` e `tests.conftest` como
+# dois módulos e para antes de verificar qualquer coisa.
+explicit_package_bases = true
+mypy_path = "."

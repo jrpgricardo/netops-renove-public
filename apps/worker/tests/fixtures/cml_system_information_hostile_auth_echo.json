@@ -1,0 +1,9 @@
+{
+  "version": "2.10.0+build.13",
+  "ready": true,
+  "features": [],
+  "debug_echo": "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.synthetic.lab",
+  "hdr": {
+    "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.synthetic.lab"
+  }
+}

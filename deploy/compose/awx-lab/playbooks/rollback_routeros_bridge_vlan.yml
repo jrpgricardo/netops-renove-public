@@ -1,0 +1,81 @@
+---
+# Rollback catalogado — RouterOS bridge-vlan (ADR-0034 `rollback_playbook_id`).
+# Playbook DEDICADO de compensação: remove a entrada bridge+vlan-ids no
+# simulador. Não reaproveita `lab_routeros_bridge_vlan.yml` — ida e compensação
+# são duas linhas de catálogo (hashes e job templates distintos).
+#
+# Vars: vlan_id (3000–3010), bridge (obrigatórios). `tagged`/`name` ignorados.
+# Alvo: SOMENTE `sim-routeros-vlan`. Basic Auth (`https_basic` / B-034) via
+# credential_injection — sem Bearer.
+
+- name: Rollback · RouterOS bridge-vlan
+  hosts: lab_routeros_vlan
+  gather_facts: false
+  vars:
+    vlan_id_int: "{{ vlan_id | int }}"
+    routeros_uri_user: >-
+      {{ credential_injection.fields.username | default('lab')
+         if credential_injection.fields is defined else 'lab' }}
+    routeros_uri_pass: >-
+      {{ credential_injection.fields.password | default('')
+         if credential_injection.fields is defined
+         else credential_injection.secret | default('') }}
+
+  tasks:
+    - name: Validar parâmetros do rollback catalogado
+      ansible.builtin.assert:
+        that:
+          - vlan_id is defined
+          - vlan_id_int | int >= 3000
+          - vlan_id_int | int <= 3010
+          - bridge is defined
+          - bridge | string | length > 0
+        fail_msg: "parametro_invalido_rollback_lab_routeros_vlan"
+
+    - name: Localizar entrada bridge-vlan
+      ansible.builtin.uri:
+        url: >-
+          http://{{ ansible_host }}:{{ routeros_sim_port }}/rest/interface/bridge/vlan?bridge={{ bridge }}&vlan-ids={{ vlan_id_int }}
+        method: GET
+        url_username: "{{ routeros_uri_user }}"
+        url_password: "{{ routeros_uri_pass }}"
+        force_basic_auth: true
+        status_code: [200]
+      register: existentes
+      no_log: true
+
+    - name: Remover bridge-vlan (compensação)
+      ansible.builtin.uri:
+        url: >-
+          http://{{ ansible_host }}:{{ routeros_sim_port }}/rest/interface/bridge/vlan/{{ existentes.json[0]['.id'] }}
+        method: DELETE
+        url_username: "{{ routeros_uri_user }}"
+        url_password: "{{ routeros_uri_pass }}"
+        force_basic_auth: true
+        status_code: [200, 404, 500]
+      register: remocao
+      no_log: true
+      when: existentes.json | length > 0
+
+    - name: Falhar se o simulador recusou a remoção
+      ansible.builtin.fail:
+        msg: "falha_rollback_lab_routeros_vlan"
+      when: remocao is defined and remocao.status | default(200) == 500
+
+    - name: Pós-checagem — confirmar ausência (somente GET)
+      ansible.builtin.uri:
+        url: >-
+          http://{{ ansible_host }}:{{ routeros_sim_port }}/rest/interface/bridge/vlan?bridge={{ bridge }}&vlan-ids={{ vlan_id_int }}
+        method: GET
+        url_username: "{{ routeros_uri_user }}"
+        url_password: "{{ routeros_uri_pass }}"
+        force_basic_auth: true
+        status_code: [200]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar VLAN ausente na bridge
+      ansible.builtin.assert:
+        that:
+          - pos_check.json | length == 0
+        fail_msg: "rollback_nao_convergiu_lab_routeros_vlan"

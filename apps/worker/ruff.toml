@@ -1,0 +1,11 @@
+target-version = "py312"
+line-length = 100
+exclude = ["build", "dist", "*.egg-info", "simuladores", ".venv"]
+
+[lint]
+select = ["E", "F", "I", "N", "UP", "B", "S", "ASYNC"]
+# S = flake8-bandit: o worker é o processo que fica atrás da fronteira
+# autenticada, e uma chamada insegura aqui não tem segunda barreira.
+
+[lint.per-file-ignores]
+"tests/*" = ["S101"]  # assert é o vocabulário do pytest

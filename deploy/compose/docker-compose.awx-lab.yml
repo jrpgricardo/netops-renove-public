@@ -1,0 +1,159 @@
+# LABORATÓRIO AWX — NUNCA em instalação real. Só ambiente de laboratório
+# isolado, para o piloto "AWX Real" do Incremento 6 (ADR-0033, ADR-0034,
+# ADR-0035, ADR-0036; specs/0044-automacao-governada-awx-real).
+#
+# Este arquivo é SEPARADO de `docker-compose.yml` de produção (D-6-02 A) e
+# NUNCA deve ser combinado com ele via `-f`. Rede própria (`netops-awx-lab`).
+# Rede-A (PM 2026-09-13): só `awx-lab-api` é dual-home em `netops-edge0`
+# (callback mTLS → web:3443). Simuladores ficam APENAS em `netops-awx-lab`.
+# Nunca equipamento real (ADR-0036 regra 1/2).
+#
+# `awx-lab-api` NÃO é AWX upstream nem AAP: é um controlador de laboratório
+# com um subconjunto da API Tower v2, buildado a partir deste repositório
+# (ver `deploy/compose/awx-lab/README.md`). Pin de imagem fixo — nunca
+# `latest` (D-6-12 A): `netops/awx-lab-api:0.1.0`. Nova versão exige nova tag
+# e nova linha na ADR-0033, nunca sobrescrever a tag em runtime.
+#
+# Uso — SÓ na VM Linux (Docker Engine nativo), e SÓ após confirmação explícita
+# do usuário (CLAUDE.md · Ambientes). Nunca junto do Compose de produção:
+#
+#   cp deploy/compose/awx-lab/.env.example deploy/compose/awx-lab/.env
+#   # editar deploy/compose/awx-lab/.env com valores efêmeros de laboratório
+#   docker compose -f deploy/compose/docker-compose.awx-lab.yml \
+#     --env-file deploy/compose/awx-lab/.env up -d --build
+#
+#   docker compose -f deploy/compose/docker-compose.awx-lab.yml \
+#     --env-file deploy/compose/awx-lab/.env down
+#
+# Variáveis obrigatórias (sem default — falha explícita se ausentes; nenhuma
+# é versionada; ver `deploy/compose/awx-lab/.env.example` e `README.md`):
+#   AWX_LAB_API_TOKEN   token de API do controlador de laboratório (efêmero)
+#   AWX_LAB_SIM_TOKEN    token efêmero dos simuladores (NÃO é credencial real)
+#
+# Variáveis opcionais (config não secreta, com default de laboratório):
+#   AWX_LAB_API_PORT, AWX_LAB_SIM_IOSXE_PORT, AWX_LAB_SIM_FORTIOS_PORT,
+#   AWX_LAB_API_PUBLISHED_PORT, AWX_LAB_SIM_IOSXE_PUBLISHED_PORT,
+#   AWX_LAB_SIM_FORTIOS_PUBLISHED_PORT, AWX_LAB_CALLBACK_URL
+#
+# Isolamento de host (D-6-08 / T1028): allowlist TEMPORÁRIA tagged — ver
+# `deploy/host-firewall/awx-lab-callback-allowlist.sh` e
+# `docs/runbooks/awx-lab-allowlist-proposta.md`. Este Compose NÃO publica
+# 3443 no host nem altera firewall persistente.
+
+services:
+  awx-lab-api:
+    build:
+      context: ./awx-lab
+      dockerfile: Dockerfile
+    image: netops/awx-lab-api:0.1.0
+    read_only: true
+    tmpfs:
+      # Extra-vars efêmeros (incluindo `credential_injection`) e cache local
+      # do ansible-core vivem aqui — nunca em camada persistente da imagem.
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      AWX_LAB_API_TOKEN: ${AWX_LAB_API_TOKEN:?defina em deploy/compose/awx-lab/.env — nunca versionado}
+      AWX_LAB_API_PORT: ${AWX_LAB_API_PORT:-8080}
+      AWX_LAB_SIM_IOSXE_PORT: ${AWX_LAB_SIM_IOSXE_PORT:-8470}
+      AWX_LAB_SIM_FORTIOS_PORT: ${AWX_LAB_SIM_FORTIOS_PORT:-8480}
+      AWX_LAB_SIM_TOKEN: ${AWX_LAB_SIM_TOKEN:?defina em deploy/compose/awx-lab/.env — nunca versionado}
+      # Callback mTLS (Rede-A · T1043): URL https do web na edge. Vazio desliga.
+      NETOPS_CALLBACK_URL: ${AWX_LAB_CALLBACK_URL:-}
+      AWX_LAB_CLIENT_CERT: /etc/netops/pki/awx-lab.crt
+      AWX_LAB_CLIENT_KEY: /etc/netops/pki/awx-lab.key
+      AWX_LAB_CLIENT_CA: /etc/netops/pki/ca.crt
+    volumes:
+      - ./pki/awx-lab.crt:/etc/netops/pki/awx-lab.crt:ro
+      - ./pki/awx-lab.key:/etc/netops/pki/awx-lab.key:ro
+      - ./pki/ca.crt:/etc/netops/pki/ca.crt:ro
+    ports:
+      # Só loopback da VM — nunca 0.0.0.0; 3443 NÃO é publicado no host.
+      - "127.0.0.1:${AWX_LAB_API_PUBLISHED_PORT:-18500}:8080"
+    depends_on: [sim-iosxe-vlan, sim-fortios-policy, sim-routeros-vlan]
+    networks:
+      netops-awx-lab:
+        ipv4_address: 172.31.253.10
+      # Rede-A (PM 2026-09-13): só awx-lab-api dual-home; sims ficam fora.
+      netops-edge: {}
+
+  # Simulador Cisco IOS-XE VLAN de laboratório (ADR-0036 regra 4). Não é
+  # equipamento real; não fala com produção.
+  sim-iosxe-vlan:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/worker.Dockerfile
+      target: test
+    command: ["python", "/app/simuladores/devices/servidor_iosxe_vlan.py", "ok", "8470"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      AWX_LAB_SIM_TOKEN: ${AWX_LAB_SIM_TOKEN:?defina em deploy/compose/awx-lab/.env — nunca versionado}
+    ports:
+      - "127.0.0.1:${AWX_LAB_SIM_IOSXE_PUBLISHED_PORT:-18470}:8470"
+    networks:
+      netops-awx-lab:
+        ipv4_address: 172.31.253.20
+
+  # Simulador FortiOS firewall_policy de laboratório — estende o padrão de
+  # `servidor_fortios.py` (ADR-0036 regra 3).
+  sim-fortios-policy:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/worker.Dockerfile
+      target: test
+    command: ["python", "/app/simuladores/devices/servidor_fortios_policy.py", "ok", "8480"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      AWX_LAB_SIM_TOKEN: ${AWX_LAB_SIM_TOKEN:?defina em deploy/compose/awx-lab/.env — nunca versionado}
+    ports:
+      - "127.0.0.1:${AWX_LAB_SIM_FORTIOS_PUBLISHED_PORT:-18480}:8480"
+    networks:
+      netops-awx-lab:
+        ipv4_address: 172.31.253.21
+
+  # Simulador RouterOS bridge-vlan (W2-RosVlan). NÃO é RB5009; HTTP lab-only.
+  sim-routeros-vlan:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/worker.Dockerfile
+      target: test
+    command: ["python", "/app/simuladores/devices/servidor_routeros_vlan.py", "ok", "8490"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      AWX_LAB_SIM_TOKEN: ${AWX_LAB_SIM_TOKEN:?defina em deploy/compose/awx-lab/.env — nunca versionado}
+    ports:
+      - "127.0.0.1:${AWX_LAB_SIM_ROUTEROS_PUBLISHED_PORT:-18490}:8490"
+    networks:
+      netops-awx-lab:
+        ipv4_address: 172.31.253.22
+
+networks:
+  netops-awx-lab:
+    driver: bridge
+    driver_opts:
+      # IFNAMSIZ=16 — nome da bridge ≤15 chars (mesma restrição documentada em
+      # docker-compose.devices-testes.yml).
+      com.docker.network.bridge.name: netops-awxlab0
+    ipam:
+      config:
+        # Subnet de laboratório, distinta de todas as já usadas neste
+        # repositório (10.240.0.0/24 / 172.31.241 produção; 172.31.242 testes;
+        # 172.31.250/251/252 devices-testes / inc3a-validation). NÃO é IP de
+        # produção nem de cliente.
+        - subnet: 172.31.253.0/24
+  # Rede-A: edge de produção já criada pelo Compose principal — external.
+  # Sims NÃO anexam aqui. Callback lab→web:3443 (T1028 allowlist temporária).
+  # Nome Docker da rede = `{project}_netops-edge` (bridge IF = netops-edge0).
+  netops-edge:
+    external: true
+    name: compose_netops-edge

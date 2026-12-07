@@ -1,0 +1,86 @@
+---
+# Playbook homologado — FortiOS firewall.address (F2 · simulador AWX lab).
+# Catálogo: `lab-fortios-address-object`. Cria Address Object tipado com
+# ownership `netops-f2:<correlation>` no comment. SEM associação a policy,
+# SEM policyid/srcintf/dstintf/nat/route/vdom_write. Alvo: SOMENTE o
+# simulador `sim-fortios-policy` (mesmo DNS/porta do grupo policy).
+#
+# Vars (extra_vars):
+#   name            — obrigatório
+#   subnet OU ip    — obrigatório (um dos dois)
+#   correlation_id  — obrigatório (ownership sanitizado)
+#   type            — default "ipmask"
+#   comment         — opcional; marcador ownership é sempre anexado
+#
+# Credencial: `credential_injection` efêmero (ADR-0035) — `no_log: true`.
+
+- name: Laboratório · FortiOS firewall.address
+  hosts: lab_fortios_address_object
+  gather_facts: false
+  vars:
+    address_type: "{{ type | default('ipmask') }}"
+    correlation_sanitised: "{{ correlation_id | regex_replace('[^A-Za-z0-9_-]', '') }}"
+    ownership_marker: "netops-f2:{{ correlation_sanitised }}"
+    address_comment: >-
+      {{ (comment | default('') | string ~ ' ' ~ ownership_marker) | trim }}
+    address_subnet: >-
+      {{ subnet if (subnet is defined and (subnet | string | length) > 0)
+         else ((ip | string) ~ ' 255.255.255.255') }}
+
+  tasks:
+    - name: Validar parâmetros do catálogo (address only; sem policy/route)
+      ansible.builtin.assert:
+        that:
+          - name is defined and (name | string) is match('^netops-lab-[A-Za-z0-9]')
+          - (name | string | length) <= 74
+          - (subnet is defined and subnet | string | length > 0)
+            or (ip is defined and ip | string | length > 0)
+          - correlation_id is defined and correlation_id | string | length > 0
+          - correlation_sanitised | length > 0
+          - policyid is not defined
+          - srcintf is not defined
+          - dstintf is not defined
+          - nat is not defined
+          - route is not defined
+          - vdom is not defined
+          - vdom_write is not defined
+        fail_msg: "parametro_invalido_lab_fortios_address_object"
+
+    - name: Criar address object no simulador
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ fortios_sim_port }}/api/v2/cmdb/firewall/address"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        body_format: json
+        body:
+          name: "{{ name }}"
+          type: "{{ address_type }}"
+          subnet: "{{ address_subnet }}"
+          comment: "{{ address_comment }}"
+        status_code: [200, 422, 500]
+      register: aplicacao
+      no_log: true
+
+    - name: Falhar se o simulador recusou o address
+      ansible.builtin.fail:
+        msg: "falha_aplicacao_fortios_address_object"
+      when: aplicacao.status != 200
+
+    - name: Pós-checagem — leitura do address (somente GET)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ fortios_sim_port }}/api/v2/cmdb/firewall/address/{{ name }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        status_code: [200, 404]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar convergência (present + ownership)
+      ansible.builtin.assert:
+        that:
+          - pos_check.status == 200
+          - pos_check.json.results[0].name == name
+          - ownership_marker in (pos_check.json.results[0].comment | default(''))
+        fail_msg: "pos_checagem_divergente_fortios_address_object"

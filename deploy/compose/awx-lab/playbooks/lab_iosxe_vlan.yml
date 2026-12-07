@@ -1,0 +1,79 @@
+---
+# Playbook homologado — Cisco IOS-XE VLAN (ADR-0034 catálogo `lab-iosxe-vlan`).
+# Alvo: SOMENTE o simulador de laboratório `sim-iosxe-vlan` (ADR-0036). Sem
+# módulo `raw`/`cli` livre — só `ansible.builtin.uri` contra o contrato HTTP
+# do simulador (ADR-0034 regra 5). Credencial de equipamento entra apenas
+# como `credential_injection` efêmero (ADR-0035) — nunca logada
+# (`no_log: true` em toda task que a referencia), nunca persistida em
+# `set_stats`/artifact.
+#
+# Vars esperadas (extra_vars do launch, JSON Schema do catálogo):
+#   vlan_id: string        — obrigatório
+#   name: string           — obrigatório quando state=present
+#   state: present|absent  — default present
+#
+# Rollback: relançar este MESMO playbook com state=absent remove a VLAN.
+# Existe também um playbook DEDICADO de compensação catalogado
+# (`rollback_iosxe_vlan.yml`, ADR-0034 `rollback_playbook_id`) — as duas
+# formas convivem por design (ida reversível + compensação catalogada).
+
+- name: Laboratório · Cisco IOS-XE VLAN
+  hosts: lab_iosxe_vlan
+  gather_facts: false
+  vars:
+    vlan_state: "{{ state | default('present') }}"
+
+  tasks:
+    - name: Validar parâmetros do catálogo (sem CLI livre)
+      ansible.builtin.assert:
+        that:
+          - vlan_id is defined
+          - vlan_id | string | length > 0
+          - vlan_state in ["present", "absent"]
+          - vlan_state != "present" or (name is defined and name | string | length > 0)
+        fail_msg: "parametro_invalido_lab_iosxe_vlan"
+
+    - name: Aplicar estado da VLAN no simulador
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ iosxe_sim_port }}/vlans/{{ vlan_id }}"
+        method: PUT
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        body_format: json
+        body:
+          name: "{{ name | default('') }}"
+          state: "{{ vlan_state }}"
+        status_code: [200, 500]
+      register: aplicacao
+      no_log: true
+
+    - name: Falhar se o simulador recusou a mudança
+      ansible.builtin.fail:
+        msg: "falha_aplicacao_iosxe_vlan"
+      when: aplicacao.status == 500
+
+    - name: Pós-checagem — leitura do estado atual (somente GET)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ iosxe_sim_port }}/vlans/{{ vlan_id }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        status_code: [200, 404]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar convergência (present)
+      ansible.builtin.assert:
+        that:
+          - pos_check.status == 200
+          - pos_check.json.state == "present"
+          - pos_check.json.name == name
+        fail_msg: "pos_checagem_divergente_iosxe_vlan"
+      when: vlan_state == "present"
+
+    - name: Confirmar convergência (absent)
+      ansible.builtin.assert:
+        that:
+          - pos_check.status == 404
+        fail_msg: "pos_checagem_divergente_iosxe_vlan"
+      when: vlan_state == "absent"

@@ -1,0 +1,47 @@
+# Lab AWX — sobreposição ISOLADA W3 (mesmo COMPOSE_PROJECT_NAME do stack web).
+#
+# Separado de docker-compose.yml (D-6-02): NUNCA `-f` junto com o Compose principal.
+# Subir em segundo comando, após o edge do projeto isolado existir.
+#
+# Rede lab própria: 172.31.246.0/24 (bridge awxw3lab0) — NÃO reusa 253/netops-awxlab0.
+# Rede-A: só awx-lab-api dual-home no edge do projeto isolado.
+services:
+  awx-lab-api:
+    environment:
+      NETOPS_CALLBACK_URL: ${AWX_LAB_CALLBACK_URL:-https://web:3443/api/internal/automacao/awx/callback}
+    volumes: !override
+      - ${NETOPS_AWX_W3_STATE_DIR}/pki/awx-lab.crt:/etc/netops/pki/awx-lab.crt:ro
+      - ${NETOPS_AWX_W3_STATE_DIR}/pki/awx-lab.key:/etc/netops/pki/awx-lab.key:ro
+      - ${NETOPS_AWX_W3_STATE_DIR}/pki/ca.crt:/etc/netops/pki/ca.crt:ro
+    ports: !override
+      - "127.0.0.1:28500:8080"
+    networks: !override
+      netops-awx-lab:
+        ipv4_address: 172.31.246.10
+      netops-edge: {}
+
+  sim-iosxe-vlan:
+    ports: !override
+      - "127.0.0.1:28470:8470"
+    networks: !override
+      netops-awx-lab:
+        ipv4_address: 172.31.246.20
+
+  sim-fortios-policy:
+    ports: !override
+      - "127.0.0.1:28480:8480"
+    networks: !override
+      netops-awx-lab:
+        ipv4_address: 172.31.246.21
+
+networks:
+  netops-awx-lab:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: awxw3lab0
+    ipam:
+      config:
+        - subnet: 172.31.246.0/24
+  netops-edge:
+    external: true
+    name: netops-awx-w3-validation_netops-edge

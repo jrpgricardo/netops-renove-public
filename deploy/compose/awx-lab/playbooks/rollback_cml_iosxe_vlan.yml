@@ -1,0 +1,146 @@
+---
+# Rollback HW catalogado — CML IOS-XE VLAN (F2 prep).
+# Slug: `lab-cml-iosxe-vlan-rollback`. Compensação explícita (state=absent).
+# NÃO reutiliza rollback do simulador HTTP :8470 nem `lab_iosxe_vlan.yml`.
+#
+# Destino: `extra_vars.target` runtime, SSH. Credencial só via
+# `credential_injection` ssh_password com `no_log`. vlan_id ∈ 3100–3110.
+#
+# Nota ioll2-xe (2026-09-23): SSH one-liner com `;` não remove VLAN neste
+# feature set — usar `ssh -tt` + stdin multilinha.
+#
+# T1391: rc do wrapper `ssh -tt` NÃO decide sozinho. Sucesso = pós-condição
+# factual (VLAN ausente) sem erro de transporte/CLI. Remoção espelha o
+# transporte que mutou na ida T1390 (stdin multilinha sem redirect que
+# mascara rc). Pós-check via arquivo. Semântica em
+# `apps/web/lib/automacao/cml-iosxe-vlan-rollback-outcome.ts`.
+
+- name: Rollback HW · CML IOS-XE VLAN
+  hosts: lab_cml_iosxe_vlan
+  gather_facts: false
+  vars:
+    vlan_id_int: "{{ vlan_id | int }}"
+    iosxe_ssh_user: "{{ credential_injection.fields.username | default(ssh_user | default('admin')) }}"
+    iosxe_ssh_pass: "{{ credential_injection.fields.password | default(credential_injection.secret | default('')) }}"
+    iosxe_known_hosts: "/tmp/iosxe_cml_vlan_rb_{{ vlan_id_int }}.known_hosts"
+    iosxe_show_out: "/tmp/iosxe_cml_vlan_rb_{{ vlan_id_int }}_show.txt"
+    iosxe_ssh_base: >-
+      sshpass -e ssh -tt
+      -o StrictHostKeyChecking=yes
+      -o UserKnownHostsFile={{ iosxe_known_hosts }}
+      -o PreferredAuthentications=password
+      -o PubkeyAuthentication=no
+      -o ConnectTimeout=15
+      {{ iosxe_ssh_user }}@{{ target }}
+
+  tasks:
+    - name: Validar target runtime e credential_injection (fail-closed)
+      ansible.builtin.assert:
+        that:
+          - target is defined
+          - target | string | length > 0
+          - "'8470' not in (target | string)"
+          - "'8490' not in (target | string)"
+          - "'http://' not in (target | string)"
+          - "'https://' not in (target | string)"
+          - credential_injection is defined
+          - iosxe_ssh_pass | string | length > 0
+          - ssh_known_host_entry is defined
+          - ssh_known_host_entry | string | length > 0
+        fail_msg: "parametro_invalido_rollback_lab_cml_iosxe_vlan"
+
+    - name: Validar parâmetros do rollback catalogado
+      ansible.builtin.assert:
+        that:
+          - vlan_id is defined
+          - vlan_id_int | int >= 3100
+          - vlan_id_int | int <= 3110
+        fail_msg: "parametro_invalido_lab_cml_iosxe_vlan"
+
+    - name: Materializar known_hosts efêmero (host identity)
+      ansible.builtin.copy:
+        content: "{{ ssh_known_host_entry }}\n"
+        dest: "{{ iosxe_known_hosts }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Remover VLAN HW (compensação)
+      ansible.builtin.shell: |
+        set +e
+        {{ iosxe_ssh_base }} <<EOF
+        configure terminal
+        no vlan {{ vlan_id_int }}
+        end
+        exit
+        EOF
+        exit $?
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ iosxe_ssh_pass }}"
+      register: remocao
+      # rc do ssh -tt sozinho NÃO falha — pós-condição decide (T1391).
+      failed_when: >-
+        ('permission denied' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('connection refused' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('connection timed out' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('connection reset' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('no route to host' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('network is unreachable' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('could not resolve hostname' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('host key verification failed' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('authentication failed' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('sshpass: failed' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('kex_exchange_identification' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('% invalid input' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('incomplete command' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('ambiguous command' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('% error' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('command rejected' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('unknown command' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('privilege' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+
+    - name: Pós-checagem HW independente — confirmar ausência (T1391)
+      ansible.builtin.shell: |
+        set +e
+        {{ iosxe_ssh_base }} <<EOF >{{ iosxe_show_out }} 2>&1
+        show vlan id {{ vlan_id_int }}
+        exit
+        EOF
+        RC=$?
+        cat {{ iosxe_show_out }}
+        exit $RC
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ iosxe_ssh_pass }}"
+      register: pos_check
+      changed_when: false
+      failed_when: >-
+        ('permission denied' in (pos_check.stdout | default('') | lower))
+        or ('connection refused' in (pos_check.stdout | default('') | lower))
+        or ('connection timed out' in (pos_check.stdout | default('') | lower))
+        or ('connection reset' in (pos_check.stdout | default('') | lower))
+        or ('no route to host' in (pos_check.stdout | default('') | lower))
+        or ('network is unreachable' in (pos_check.stdout | default('') | lower))
+        or ('could not resolve hostname' in (pos_check.stdout | default('') | lower))
+        or ('host key verification failed' in (pos_check.stdout | default('') | lower))
+        or ('authentication failed' in (pos_check.stdout | default('') | lower))
+        or ('sshpass: failed' in (pos_check.stdout | default('') | lower))
+        or ('kex_exchange_identification' in (pos_check.stdout | default('') | lower))
+
+    - name: Materializar fato de pós-check (T1391)
+      ansible.builtin.set_fact:
+        iosxe_pos_out: "{{ pos_check.stdout | default('') }}"
+
+    - name: Falhar se pós-check não produziu saída utilizável
+      ansible.builtin.fail:
+        msg: "pos_checagem_indisponivel_rollback_lab_cml_iosxe_vlan"
+      when: (iosxe_pos_out | trim | length) == 0
+
+    - name: Confirmar VLAN ausente no nó (pós-condição factual · T1391)
+      ansible.builtin.assert:
+        that:
+          - "'not found in current vlan database' in (iosxe_pos_out | lower)"
+        fail_msg: "rollback_nao_convergiu_lab_cml_iosxe_vlan"
+      # classify_cml_iosxe_vlan_rollback / vlan_ausente_pos_check
