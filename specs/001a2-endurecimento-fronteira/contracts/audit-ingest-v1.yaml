@@ -1,0 +1,226 @@
+openapi: 3.1.0
+info:
+  title: Ingestão de Auditoria — contrato interno v1
+  version: "1.2.0"
+  description: |
+    Caminho pelo qual eventos de auditoria originados fora da camada de aplicação
+    — hoje, apenas o worker — chegam à trilha. Ver ADR-0007.
+
+    Por que existe: o worker não acessa o banco, mas suas recusas (canal não
+    autenticado, identidade desconhecida, escopo divergente) precisam ser
+    auditadas. Sem este caminho, a recusa que mais importa é a que não deixa
+    registro.
+
+    INVARIANTE DE SEGREDO (SR-007, SR-008): NENHUM CAMPO TRANSPORTA VALOR DE
+    SEGREDO, EM NENHUMA DIREÇÃO. Nem no evento que sobe, nem na resposta que
+    volta, nem em mensagem de erro. Um evento de auditoria descreve o que
+    aconteceu — identidade, ação, desfecho, escopo — e nada disso exige o valor
+    que a operação usou. `params_masked` já chega redigido na origem pela lista
+    de permissão por ação (FR-013), e o que não foi declarado lá não existe aqui.
+
+    A invariante está escrita porque a ausência precisa ser LEGÍVEL: sem ela, a
+    próxima revisão lê a falta de um campo de senha como esquecimento e alguém o
+    acrescenta de boa fé, para "facilitar o diagnóstico". Acrescentado em
+    2026-08-29, ao alinhar este contrato ao probe-v2, que já a declarava.
+
+    REGRA DE ESCOPO (FR-020, SR-005) — a parte que não pode ser simplificada:
+    - O escopo do evento é derivado da IDENTIDADE VERIFICADA no canal mTLS.
+    - QUEM VERIFICA é a APLICAÇÃO, consultando service_identity no PostgreSQL
+      (ADR-0010). O worker não acessa o banco e não faz essa verificação; no
+      sentido de ida ele recebe uma claim assinada, e no sentido de volta — este
+      contrato — a aplicação verifica na origem do dado. São dois sentidos, com
+      confianças diferentes, e por isso a verificação acontece nos dois.
+    - Escopo NÃO verificável => evento em ESCOPO DE SISTEMA, dados mínimos,
+      org_id e environment_id explicitamente vazios. Nunca preenchidos por
+      inferência nem pelo que o remetente alega.
+    - Divergência entre alegado e verificado => escopo de sistema COM a
+      divergência anotada. Aceitar o alegado transformaria a trilha em superfície
+      de injeção: um atacante escolheria em qual organização plantar o registro.
+
+    IDEMPOTÊNCIA (FR-021, ADR-0013): event_id deduplica reenvios.
+    - O worker gera o id no momento em que o evento OCORRE, não no do envio.
+      Gerar no envio faria cada tentativa produzir um id novo, e a deduplicação
+      nunca funcionaria.
+    - Reenvio do mesmo event_id COM O MESMO CONTEÚDO responde 202 com
+      `duplicates` incrementado, NUNCA 409. Um 409 seria lido como erro pelo
+      worker, que tentaria de novo — um laço em que cada tentativa "falha" e cada
+      falha gera nova tentativa.
+    - Mesmo event_id com conteúdo DIFERENTE é caso oposto: 409
+      conflito_integridade. Não é reenvio, é colisão ou adulteração, e não se
+      resolve tentando de novo — o worker para e sinaliza. Responder 202 aqui
+      faria o worker descartar da fila um evento que NUNCA foi gravado, e a
+      trilha perderia o registro sem que ninguém soubesse.
+    - O caso que exige tudo isso: a ingestão grava e a resposta se perde. O
+      worker reenvia sem saber, e a trilha não permite apagar a duplicata.
+
+    Revisão 1.1.0 (2026-08-27): formato do event_id fixado em UUID v7 e resposta
+    ao reenvio especificada. Mudança ADITIVA, sem v2 — ver ADR-0013 para a razão.
+
+    Esclarecimento editorial (2026-08-27, análise C1/H1): fixado de que lado a
+    verificação de identidade acontece, e que params_masked passa pela lista de
+    permissão por ação. Nenhum campo mudou de forma — não é revisão de contrato.
+
+    Revisão 1.2.0 (2026-08-27, item B-007): payload_hash e
+    payload_schema_version acrescentados, e o desfecho 409 conflito_integridade
+    especificado. ADITIVA e sem v2, pelo mesmo motivo de 1.1.0 — ainda não há
+    consumidor, e nenhum payload antes válido passa a ser inválido.
+
+    FORMA CANÔNICA (ADR-0013), definida porque "conteúdo idêntico" não pode
+    depender de ordem de chaves nem de formatação:
+    - chaves ordenadas lexicograficamente, em todos os níveis;
+    - sem espaço em branco insignificante;
+    - datas em RFC 3339, deslocamento Z, precisão de milissegundos;
+    - ausente e null são equivalentes — omitir e enviar null são o mesmo fato;
+    - event_id EXCLUÍDO: é a chave, não parte do conteúdo comparado;
+    - o que a lista de permissão por ação descartaria já não está ali: compara-se
+      o que SERIA gravado, não o que chegou.
+    A mesma definição vale para os dois runtimes, e um teste de paridade alimenta
+    TypeScript e Python com os mesmos vetores exigindo o mesmo hash. Sem ele, uma
+    divergência de implementação faria todo reenvio legítimo virar conflito.
+
+servers:
+  - url: https://web:3443
+    description: Rede interna da instalação, mTLS obrigatório, não exposto ao operador
+
+security:
+  - mutualTLS: []
+
+paths:
+  /internal/v1/audit-events:
+    post:
+      summary: Ingere um lote de eventos de auditoria append-only
+      operationId: ingestAuditEvents
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [events]
+              properties:
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { $ref: "#/components/schemas/AuditEvent" }
+      responses:
+        "202":
+          description: Aceitos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted: { type: integer }
+                  duplicates:
+                    type: integer
+                    description: |
+                      Eventos do lote cujo event_id já constava na trilha. Foram
+                      reconhecidos e NÃO gravados de novo. `accepted` +
+                      `duplicates` é sempre o tamanho do lote enviado.
+        "401": { description: Canal sem certificado válido da CA interna }
+        "403": { description: Identidade de serviço não autorizada a ingerir eventos }
+        "409":
+          description: |
+            Conflito de integridade: algum event_id do lote já consta na trilha
+            COM CONTEÚDO DIFERENTE. Nenhum evento do lote é gravado — o lote é
+            atômico, como no 422.
+
+            O worker NÃO deve remover esses eventos da fila nem reenviá-los em
+            laço: o conflito não se resolve tentando de novo. Ele exige
+            investigação, e o evento de segurança correspondente já foi
+            registrado do lado da ingestão.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, conflicts]
+                properties:
+                  error: { type: string, enum: [conflito_integridade] }
+                  conflicts:
+                    type: array
+                    description: |
+                      Um item por event_id em conflito. Carrega os DOIS hashes
+                      para que a investigação seja possível, e NUNCA o conteúdo
+                      divergente — dado de origem possivelmente comprometida não
+                      é ecoado de volta.
+                    items:
+                      type: object
+                      required: [event_id, received_hash, stored_hash]
+                      additionalProperties: false
+                      properties:
+                        event_id: { type: string, format: uuid }
+                        received_hash: { type: string }
+                        stored_hash: { type: string }
+        "422": { description: Evento malformado — nenhum do lote é gravado }
+
+components:
+  securitySchemes:
+    mutualTLS:
+      type: mutualTLS
+      description: Certificado emitido pela CA interna; a identidade é a fonte do escopo
+
+  schemas:
+    AuditEvent:
+      type: object
+      required: [event_id, payload_hash, payload_schema_version, action, outcome, occurred_at]
+      additionalProperties: false
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          description: |
+            UUID **versão 7**, gerado pelo worker no momento em que o evento
+            ocorre. Único na trilha: reenvio do mesmo id não duplica.
+
+            v7 e não v4: é ordenável por tempo, o que mantém o índice sem
+            fragmentar e coincide com o formato de correlation_id que a
+            aplicação já usa. Ver ADR-0013.
+        payload_hash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: |
+            SHA-256, hexadecimal minúsculo, da FORMA CANÔNICA do evento (ver a
+            descrição do contrato). É ele que decide se um event_id repetido é
+            reenvio (202) ou conflito de integridade (409) — comparar o objeto
+            exigiria reconstruí-lo, e o hash resolve em uma coluna indexada.
+
+            Calculado pelo worker no MESMO momento em que o event_id é gerado:
+            quando o evento OCORRE. Recalcular no envio reintroduziria a
+            divergência que o hash existe para detectar.
+        payload_schema_version:
+          type: integer
+          minimum: 1
+          description: |
+            Versão da forma canônica sob a qual o hash foi calculado. Hashes de
+            versões DIFERENTES não são comparáveis, e um event_id repetido com
+            versão diferente da persistida é tratado como reenvio idêntico —
+            recusar produziria conflito falso em massa durante uma atualização,
+            justamente quando os dois lados rodam versões diferentes.
+        action: { type: string }
+        outcome: { type: string, enum: [permitido, negado, sucesso, falha] }
+        occurred_at: { type: string, format: date-time }
+        correlation_id: { type: string }
+        claimed_org_id:
+          type: string
+          nullable: true
+          description: |
+            Escopo ALEGADO pelo remetente. Informativo e NÃO autoritativo: só é
+            gravado se coincidir com o verificado. Divergência => escopo de
+            sistema com a divergência anotada.
+        claimed_environment_id: { type: string, nullable: true }
+        target_type: { type: string, nullable: true }
+        target_id: { type: string, nullable: true }
+        params_masked:
+          type: object
+          additionalProperties: true
+          description: |
+            Parâmetros já redigidos na origem. Nunca contêm segredo.
+
+            Redigir na origem NÃO basta: a ingestão aplica de novo a lista de
+            permissão POR AÇÃO antes de gravar (FR-016). Cada ação declara os
+            campos que podem chegar à trilha, e todo o resto é descartado. A regra
+            falha fechada — ação nova sem declaração grava evento sem parâmetros,
+            e esquecer de declarar omite, nunca vaza. Aceitar o que o remetente
+            chama de "já redigido" seria confiar na origem para uma garantia que
+            existe justamente porque a origem pode estar comprometida.

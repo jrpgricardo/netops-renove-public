@@ -1,0 +1,150 @@
+openapi: 3.1.0
+info:
+  title: API de Produto NetOps — v1 (Incremento 1A.1)
+  version: "1.0.0"
+  description: |
+    Superfície consumida pela interface. Toda rota é avaliada contra
+    contracts/rbac-matrix.md, negando por padrão, e toda leitura e escrita é
+    escopada pelo par session.active_org_id + session.active_env_id, com
+    Row-Level Security no banco como segunda barreira (R4, SR-001, FR-002).
+
+    Ausências deliberadas, que o teste de contrato confirma:
+      - não existe rota que revele valor de credencial (SR-007);
+      - não existe rota de exclusão de dispositivo (Inc. 2);
+      - não existem rotas PUT, PATCH ou DELETE sobre auditoria (FR-012);
+      - não existe rota de descarte de auditoria — o expurgo é processo
+        administrativo fora da aplicação (FR-016);
+      - nenhuma rota aceita organização ou ambiente como parâmetro: os dois
+        vêm da sessão e não são forjáveis pelo cliente;
+      - não existem rotas de dispositivo, validação nem descoberta: elas
+        pertencem ao Incremento 2;
+      - não existem rotas de destinos autorizados: neste incremento existe apenas
+        o ponto de extensão em contracts/allowlist-extension.md (FR-040);
+      - não existem rotas de conector: chegam com o 1B;
+      - não existe rota de preflight nem de ingestão de auditoria: chegam com o
+        1A.2, junto com o worker que as exige;
+      - não existe rota de sondagem da trilha: chega com o 1A.2.
+
+      A garantia de falha fechada aqui não vem de rota nenhuma: vem da transação
+      compartilhada de FR-047 — registro e operação vivem ou morrem juntos.
+
+security:
+  - sessionCookie: []
+
+paths:
+  /api/auth/login:
+    post:
+      summary: Autentica e cria sessão
+      description: |
+        Resposta idêntica para login inexistente e segredo incorreto (FR-005, SR-010).
+        Bloqueio progressivo após tentativas falhas consecutivas.
+      responses:
+        "204": { description: Sessão criada (cookie httpOnly) }
+        "401": { description: Credenciais inválidas — mensagem genérica }
+        "429": { description: Bloqueio temporário ativo }
+
+  /api/auth/logout:
+    post: { summary: Revoga a sessão atual, responses: { "204": { description: Revogada } } }
+
+  /api/session/scope:
+    get:
+      summary: Lista os pares organização e ambiente a que o usuário tem acesso
+      description: Retorna apenas o que o usuário pode acessar; ambientes sem perfil não aparecem (FR-002).
+    put:
+      summary: Troca o par organização e ambiente ativos
+      description: |
+        Emite nova sessão; a anterior é revogada (SR-013). Auditado (FR-006).
+        Não existe estado de sessão com organização definida e ambiente indefinido.
+      responses:
+        "204": { description: Escopo ativo trocado }
+        "403": { description: Usuário não tem perfil nesse par — sem revelar se ele existe }
+
+  /api/environments:
+    get: { summary: Lista ambientes da organização ativa visíveis ao usuário }
+    post:
+      summary: Cria ambiente — apenas admin_plataforma
+      description: A organização exige ao menos um ambiente antes de qualquer cadastro (FR-002).
+
+  /api/operational-units:
+    get: { summary: Lista unidades operacionais da organização ativa }
+    post:
+      summary: Cria unidade operacional — apenas admin_plataforma
+      description: |
+        Opcional (FR-003). Arquivar uma unidade não remove os ativos associados;
+        eles ficam sem unidade.
+
+  /api/users:
+    get: { summary: Lista usuários da organização ativa }
+    post: { summary: Cria usuário — apenas admin_plataforma }
+  /api/users/{id}/membership:
+    put:
+      summary: Atribui ou altera perfil em um ambiente
+      description: |
+        O perfil vale para um par organização e ambiente (FR-008); o mesmo usuário
+        pode ter perfis diferentes em ambientes distintos. Aceita restrição opcional
+        por unidade operacional (FR-004). Recusa quando deixaria a organização sem
+        admin_plataforma em nenhum ambiente (FR-011).
+      responses:
+        "204": { description: Perfil atribuído }
+        "409": { description: Operação deixaria a organização sem administrador }
+  /api/users/{id}/deactivate:
+    post:
+      summary: Desativa usuário
+      description: Revoga imediatamente todas as sessões ativas dele (FR-007).
+
+
+  /api/credentials:
+    get:
+      summary: Lista credenciais
+      description: Retorna apelido, método, responsável, versão, datas e estado. Nunca o segredo (FR-024).
+    post:
+      summary: Cria credencial em escrita única
+      description: |
+        Aceita o segredo uma única vez, grava no cofre e persiste apenas
+        vault_path e vault_version (FR-023). A resposta não ecoa o segredo.
+      responses:
+        "201": { description: Criada — corpo sem qualquer campo de segredo }
+        "403": { description: Perfil não autorizado a criar credencial }
+  /api/credentials/{id}/rotate:
+    post:
+      summary: Rotaciona o segredo
+      description: |
+        Incrementa a versão sem alterar a referência (FR-025). Auditado sem conter
+        o segredo antigo nem o novo. O efeito sobre vereditos de conectividade
+        pertence ao Incremento 2.
+      responses:
+        "200": { description: Rotacionada }
+
+  /api/credentials/{id}/revoke:
+    post:
+      summary: Revoga a credencial
+      description: Após revogada, deixa de ser selecionável para novos vínculos (FR-025).
+
+  /api/retention-policies:
+    get:
+      summary: Consulta o prazo de retenção padrão da organização
+      description: |
+        No 1A.1 existe apenas o prazo padrão (FR-016). A sobrescrita por tipo de
+        dado e a cobertura de dados operacionais chegam com o 1A.2 (FR-017,
+        FR-018 de lá).
+
+
+  /api/audit:
+    get:
+      summary: Consulta a trilha por período, usuário, dispositivo e ação
+      description: |
+        Somente leitura, restrita aos ambientes a que o usuário tem acesso.
+        Não existem PUT, PATCH nem DELETE nesta rota (FR-014). O descarte por
+        retenção é processo administrativo fora da aplicação e aparece aqui apenas
+        como o evento audit_retention_discard (FR-016).
+  /api/audit/export:
+    post:
+      summary: Exporta a trilha
+      description: A própria exportação é registrada na trilha (FR-015).
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: netops_session

@@ -1,0 +1,99 @@
+openapi: 3.1.0
+info:
+  title: NetOps — API de produto, superfície do Incremento 4
+  version: 1.4.0
+  description: |
+    Copiloto IA de consulta e diagnóstico — somente leitura (ADR-0023).
+    Respostas em pt-BR com fatos, inferências, indisponível, fontes e correlation_id.
+    **Sem execução de mutações.**
+
+    Extensão do Incremento 3A (`product-api-v1-3.yaml`). Rotas Copiloto (Inc 4):
+    `POST /api/copilot/query`, `GET /api/copilot/conversations`,
+    `GET /api/copilot/conversations/{id}`, `POST /api/copilot/feedback`.
+
+paths:
+  /api/copilot/query:
+    post:
+      summary: Envia pergunta ao Copiloto no escopo ativo
+      description: |
+        Permissão: copilot.query — Admin. Plataforma, Gestor, Engenheiro, Analista NOC, Leitor.
+        Somente consulta (sem mutações). Leitor usa copilot.query e só enxerga domínios/dados
+        autorizados pelo RBAC no escopo ativo (org/ambiente); retrievers sem permissão de domínio
+        aparecem em unavailable[].
+        Orquestra retrievers autorizados por RBAC; gateway LLM sintetiza resposta.
+        Auditoria fail-closed (SR-005). Idioma default pt-BR.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - question
+              properties:
+                question:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+                  description: Pergunta em linguagem natural (pt-BR)
+                conversation_id:
+                  type: string
+                  format: uuid
+                  description: Opcional — continua conversa existente no escopo
+      responses:
+        "200":
+          description: Resposta estruturada com evidências
+        "403":
+          description: Negado — sem vazamento de existência de recursos alheios
+        "422":
+          description: Pergunta inválida ou conversa arquivada
+        "503":
+          description: Gateway LLM indisponível
+
+  /api/copilot/conversations:
+    get:
+      summary: Lista conversas do usuário no escopo ativo
+      description: |
+        Permissão: copilot.conversation.read — Admin. Plataforma, Gestor, Engenheiro, Analista NOC, Leitor.
+        Somente leitura. Lista conversas próprias no escopo ativo (org/ambiente).
+        Metadados sanitizados (sem prompt bruto).
+
+  /api/copilot/conversations/{id}:
+    get:
+      summary: Detalhe de conversa com mensagens sanitizadas
+      description: |
+        Permissão: copilot.conversation.read — Admin. Plataforma, Gestor, Engenheiro, Analista NOC, Leitor.
+        Somente leitura. Detalhe de conversa própria no escopo ativo (org/ambiente).
+        Mensagens assistant incluem envelope_json (facts, inferences, sources, recommendations).
+
+  /api/copilot/feedback:
+    post:
+      summary: Registra feedback (thumbs / correção) sobre resposta do Copiloto
+      description: |
+        Permissão: copilot.feedback — Admin. Plataforma, Gestor, Engenheiro, Analista NOC, Leitor.
+        Não muta equipamento. Persiste rating util/nao_util e nota opcional na conversa do escopo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_id, message_id, rating]
+              properties:
+                conversation_id: { type: string, format: uuid }
+                message_id: { type: string, format: uuid }
+                rating: { type: string, enum: [util, nao_util] }
+                note: { type: string, maxLength: 2000 }
+      responses:
+        "201":
+          description: Feedback registrado
+        "400":
+          description: Corpo inválido
+        "403":
+          description: Negado
+        "404":
+          description: Mensagem/conversa inválida no escopo
+
+# ROTAS FORA DE ESCOPO (Incremento 4):
+#   POST mutável derivado de recomendação
+#   Indexação documentação externa

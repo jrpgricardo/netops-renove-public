@@ -1,0 +1,79 @@
+# Sobreposição ISOLADA — validação AWX SC-133 / RouterOS VLAN (T1240).
+#
+# Usar SOMENTE com:
+#   COMPOSE_PROJECT_NAME=netops-awx-sc133-routeros
+#   NETOPS_AWX_SC133_STATE_DIR=/tmp/netops-awx-sc133-routeros  (.env, pki, claim-keys)
+#
+# NÃO misturar com stack legado `compose_*`, Inc3A, W3/SC-119 nem outro clone.
+# NÃO combinar este arquivo com `docker-compose.awx-lab.yml` no mesmo `-f`
+# (lab sobe em comando separado; ver run-awx-sc133-e2e.sh).
+#
+# Redes próprias (IFNAMSIZ ≤15):
+#   sc133-data0  172.31.247.0/24
+#   sc133-edge0  172.31.248.0/24
+services:
+  postgres:
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netops_boot -d netops"]
+    networks: !override
+      netops-data: {}
+
+  openbao:
+    networks: !override
+      netops-data: {}
+
+  redis:
+    networks: !override
+      netops-edge: {}
+
+  web:
+    ports: !override
+      - "127.0.0.1:23100:3000"
+    environment:
+      AWX_BASE_URL: ${AWX_BASE_URL:-http://awx-lab-api:8080}
+      AWX_TOKEN: ${AWX_LAB_API_TOKEN:?defina AWX_LAB_API_TOKEN no .env efêmero}
+      AWX_CALLBACK_CLAIM_AUDIENCE: ${AWX_CALLBACK_CLAIM_AUDIENCE:?defina no .env efêmero}
+      AWX_LAB_SERVICE_NAME: awx-lab
+      CLAIM_AUDIENCE: ${CLAIM_AUDIENCE:?defina no .env efêmero}
+      # Hosts lógicos do inventário lab (ADR-0036) — allowlist de instalação.
+      # RouterOS é obrigatório para SC-133; iosxe/fortios opcionais se os sims subirem.
+      DEVICE_INSTALLATION_ALLOWLIST: sim-routeros-vlan,sim-iosxe-vlan,sim-fortios-policy
+    volumes: !override
+      - ${NETOPS_AWX_SC133_STATE_DIR}/pki/ca.crt:/etc/netops/pki/ca.crt:ro
+      - ${NETOPS_AWX_SC133_STATE_DIR}/pki/app.crt:/etc/netops/pki/app.crt:ro
+      - ${NETOPS_AWX_SC133_STATE_DIR}/pki/app.key:/etc/netops/pki/app.key:ro
+      - ${NETOPS_AWX_SC133_STATE_DIR}/claim-keys:/etc/netops/claim-keys:ro
+    networks: !override
+      netops-data: {}
+      netops-edge: {}
+
+  worker:
+    volumes: !override
+      - ${NETOPS_AWX_SC133_STATE_DIR}/pki/ca.crt:/etc/netops/pki/ca.crt:ro
+      - ${NETOPS_AWX_SC133_STATE_DIR}/pki/worker.crt:/etc/netops/pki/worker.crt:ro
+      - ${NETOPS_AWX_SC133_STATE_DIR}/pki/worker.key:/etc/netops/pki/worker.key:ro
+      - ${NETOPS_AWX_SC133_STATE_DIR}/claim-keys:/etc/netops/claim-keys:ro
+    networks: !override
+      netops-edge: {}
+
+networks:
+  netops-data:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: sc133-data0
+    ipam:
+      config:
+        - subnet: 172.31.247.0/24
+  netops-edge:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: sc133-edge0
+    ipam:
+      config:
+        - subnet: 172.31.248.0/24
+
+volumes:
+  pgdata:
+    name: netops-awx-sc133-routeros_pgdata
+  redisdata:
+    name: netops-awx-sc133-routeros_redisdata

@@ -1,0 +1,61 @@
+name: Isolation gate
+
+# ADR-0014 / T193 — prova de isolamento por IP no host Linux homologado.
+# No PR: só valida artefatos (workflow + scripts) em ubuntu-latest — o runner
+# self-hosted `netops-isolation` ainda não está registrado, e um job queued
+# eternamente trava o merge. A prova completa roda via workflow_dispatch /
+# push main no job self-hosted abaixo.
+
+on:
+  pull_request:
+    paths:
+      - "deploy/host-firewall/**"
+      - ".github/workflows/isolation.yml"
+      - "docs/adr/0014-ambiente-de-validacao-de-isolamento.md"
+  push:
+    branches: ["main"]
+    paths:
+      - "deploy/host-firewall/**"
+      - ".github/workflows/isolation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  artifacts:
+    name: host-firewall isolation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Artefatos ADR-0014 presentes e bash -n
+        run: |
+          set -euo pipefail
+          test -f docs/adr/0014-ambiente-de-validacao-de-isolamento.md
+          test -f .github/workflows/isolation.yml
+          test -f deploy/host-firewall/validate-environment.sh
+          test -x deploy/host-firewall/tests/test_isolation.sh
+          bash -n deploy/host-firewall/netops-isolation.sh
+          bash -n deploy/host-firewall/validate-environment.sh
+          bash -n deploy/host-firewall/tests/test_isolation.sh
+
+  isolation-live:
+    name: host-firewall isolation (self-hosted)
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: [self-hosted, linux, netops-isolation]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pré-checagens do host
+        run: |
+          set -euo pipefail
+          command -v docker
+          command -v nft || command -v iptables
+          test -f /proc/sys/net/bridge/bridge-nf-call-iptables \
+            || sudo modprobe br_netfilter
+          test "$(cat /proc/sys/net/bridge/bridge-nf-call-iptables)" = "1"
+      - name: Validar ambiente + test_isolation.sh
+        run: |
+          set -euo pipefail
+          sudo ./deploy/host-firewall/validate-environment.sh

@@ -1,0 +1,6 @@
+{
+  "description": "Forbidden",
+  "code": 403,
+  "detail": "JWT sem escopo labs:read",
+  "echo": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.synthetic.lab"
+}

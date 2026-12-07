@@ -1,0 +1,89 @@
+---
+# Rollback HW catalogado — RouterOS bridge-vlan (T1271).
+# Slug: `lab-routeros-vlan-hw-rollback`. Playbook DEDICADO — não reusa o
+# rollback do simulador HTTP:8490 nem a ida HW.
+#
+# Destino: `extra_vars.target` runtime, HTTPS :443. Credencial só via
+# `credential_injection` https_basic com `no_log`. vlan_id ∈ 3000–3010.
+
+- name: Rollback HW · RouterOS bridge-vlan
+  hosts: lab_routeros_vlan_hw
+  gather_facts: false
+  vars:
+    vlan_id_int: "{{ vlan_id | int }}"
+    routeros_uri_user: "{{ credential_injection.fields.username }}"
+    routeros_uri_pass: "{{ credential_injection.fields.password }}"
+    routeros_hw_base: "https://{{ target }}:443"
+
+  tasks:
+    - name: Validar target runtime e credential_injection (fail-closed)
+      ansible.builtin.assert:
+        that:
+          - target is defined
+          - target | string | length > 0
+          - "'8490' not in (target | string)"
+          - "'http://' not in (target | string)"
+          - credential_injection is defined
+          - credential_injection.fields is defined
+          - credential_injection.fields.username is defined
+          - credential_injection.fields.password is defined
+          - credential_injection.fields.username | string | length > 0
+        fail_msg: "parametro_invalido_rollback_lab_routeros_vlan_hw"
+
+    - name: Validar parâmetros do rollback catalogado
+      ansible.builtin.assert:
+        that:
+          - vlan_id is defined
+          - vlan_id_int | int >= 3000
+          - vlan_id_int | int <= 3010
+          - bridge is defined
+          - bridge | string | length > 0
+        fail_msg: "parametro_invalido_rollback_lab_routeros_vlan"
+
+    - name: Localizar entrada bridge-vlan HW
+      ansible.builtin.uri:
+        url: "{{ routeros_hw_base }}/rest/interface/bridge/vlan?bridge={{ bridge }}&vlan-ids={{ vlan_id_int }}"
+        method: GET
+        url_username: "{{ routeros_uri_user }}"
+        url_password: "{{ routeros_uri_pass }}"
+        force_basic_auth: true
+        validate_certs: "{{ routeros_tls_validate | default(true) }}"
+        status_code: [200]
+      register: existentes
+      no_log: true
+
+    - name: Remover bridge-vlan HW (compensação)
+      ansible.builtin.uri:
+        url: "{{ routeros_hw_base }}/rest/interface/bridge/vlan/{{ existentes.json[0]['.id'] }}"
+        method: DELETE
+        url_username: "{{ routeros_uri_user }}"
+        url_password: "{{ routeros_uri_pass }}"
+        force_basic_auth: true
+        validate_certs: "{{ routeros_tls_validate | default(true) }}"
+        status_code: [200, 204, 404, 500]
+      register: remocao
+      no_log: true
+      when: existentes.json | length > 0
+
+    - name: Falhar se o equipamento recusou a remoção
+      ansible.builtin.fail:
+        msg: "falha_rollback_lab_routeros_vlan"
+      when: remocao is defined and remocao.status | default(200) == 500
+
+    - name: Pós-checagem HW — confirmar ausência
+      ansible.builtin.uri:
+        url: "{{ routeros_hw_base }}/rest/interface/bridge/vlan?bridge={{ bridge }}&vlan-ids={{ vlan_id_int }}"
+        method: GET
+        url_username: "{{ routeros_uri_user }}"
+        url_password: "{{ routeros_uri_pass }}"
+        force_basic_auth: true
+        validate_certs: "{{ routeros_tls_validate | default(true) }}"
+        status_code: [200]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar VLAN ausente na bridge
+      ansible.builtin.assert:
+        that:
+          - pos_check.json | length == 0
+        fail_msg: "rollback_nao_convergiu_lab_routeros_vlan"

@@ -1,0 +1,765 @@
+openapi: "3.1.0"
+info:
+  title: NetOps — Automação Governada — AWX Real (laboratório)
+  version: "3.0"
+  description: |
+    Contratos aditivos ao v2 (`specs/0043-automacao-governada-corte-b/contracts/`).
+
+    **Status**: Rascunho. Implementação bloqueada até D-6-01…12 e T1018.
+
+    O v2 permanece para catálogo, executar, janela, limites, callback e rollback.
+    Este documento acrescenta saúde AWX, alinhamento/drift e inventário de laboratório.
+
+    Restrições absolutas (herdadas + novas):
+    - Escrita somente via AWX + playbook homologado + alvo `lab_class`.
+    - Sem equipamento de produção. Sem credencial real de cliente.
+    - Sem LLM real, tickets/ITSM, W5/W6 do Incremento 4.1.
+    - Nenhum valor de segredo na resposta.
+    - `org_id` no callback é ignorado.
+    - Parcial nunca serializado como sucesso.
+    - Piloto: cisco_ios_xe/vlan e fortios/firewall_policy.
+
+    Papéis: `permission-matrix.md` v0.1 (**sem células `?`**).
+
+security:
+  - cookieAuth: []
+
+paths:
+  /api/automacao/awx/saude:
+    get:
+      operationId: getAwxHealth
+      summary: Saúde da instância AWX de laboratório
+      description: |
+        Permissão: automation.awx.health.read.
+        MUST NOT devolver token, senha ou URL com credencial.
+      responses:
+        "200":
+          description: Metadados de saúde
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AwxHealth"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: motor_indisponivel
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/automacao/catalogo/playbooks/{id}/homologar:
+    post:
+      operationId: homologarPlaybook
+      summary: Homologar playbook exigindo content_hash (T1077 / FR-114)
+      description: |
+        Permissão: automation.catalog.publish.
+        Evento de trilha: automation.catalog.published (CHECK audit_log; B-035).
+        MUST exigir content_hash SHA-256 não vazio antes de homologation_status=homologado.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_hash]
+              properties:
+                content_hash:
+                  type: string
+                  pattern: "^[a-fA-F0-9]{64}$"
+                  description: SHA-256 hex do playbook Ansible homologado
+      responses:
+        "200":
+          description: Homologado (ou idempotente)
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: playbook_nao_catalogado
+        "422":
+          description: content_hash_obrigatorio | playbook_nao_lab_only
+
+  /api/automacao/catalogo/playbooks/{id}/alinhamento:
+    get:
+      operationId: getPlaybookAlignment
+      summary: Gate de drift template/hash/inventário
+      description: Permissão: automation.catalog.align.read.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Resultado do alinhamento
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlaybookAlignment"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Playbook inexistente no par
+        "409":
+          description: awx_drift | motor_indisponivel
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/automacao/inventario-lab:
+    get:
+      operationId: listLabInventoryBindings
+      summary: Bindings de dispositivos de laboratório
+      description: Permissão: automation.inventory.binding.read.
+      responses:
+        "200":
+          description: Lista
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LabInventoryBinding"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: upsertLabInventoryBinding
+      summary: Criar ou desativar binding lab
+      description: Permissão: automation.inventory.binding.manage.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LabInventoryBindingUpsert"
+      responses:
+        "200":
+          description: Persistido
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabInventoryBinding"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: fora_do_piloto | schema_invalido
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/automacao/planos/{id}/executar:
+    post:
+      operationId: executeApprovedPlanLab
+      summary: Executar plano aprovado (v3 — mesmas guardas + lab + drift)
+      description: |
+        Permissão: automation.plan.execute.
+        Herda v2. Acrescenta alvo_nao_laboratorio e awx_drift antes do launch.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "202":
+          description: Job enfileirado
+        "401":
+          description: Não autenticado
+        "403":
+          description: segregacao_funcoes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: |
+            playbook_nao_catalogado, playbook_inativo, fora_da_janela,
+            alvo_fora_da_faixa, alvo_nao_laboratorio, limite_fornecedor,
+            awx_drift, motor_indisponivel, sessao_escrita_nao_autorizada,
+            f2_cml_iosxe_sessao_obrigatoria
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/automacao/sc134-write-sessions:
+    get:
+      operationId: listSc134WriteSessions
+      summary: Listar sessões escritas SC-134 (T1265)
+      description: |
+        Permissão: automation.window.read.
+        Metadados da sessão server-side; sem segredo.
+      responses:
+        "200":
+          description: Lista de sessões
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createSc134WriteSession
+      summary: Abrir sessão escrita SC-134 (T1265)
+      description: |
+        Permissão: automation.window.manage.
+        Estado server-side auditado (nunca cookie/header/env).
+        HW RouterOS VLAN exige sessão ativa no execute.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              # B-044: device_id obrigatório — sessão sem device não libera execute HW.
+              required: [starts_at, ends_at, justification, device_id]
+              additionalProperties: false
+              properties:
+                starts_at:
+                  type: string
+                  format: date-time
+                ends_at:
+                  type: string
+                  format: date-time
+                justification:
+                  type: string
+                  minLength: 5
+                  maxLength: 2000
+                backup_ref:
+                  type: string
+                  maxLength: 500
+                  nullable: true
+                device_id:
+                  type: string
+                  format: uuid
+                  description: |
+                    Dispositivo alvo da sessão (B-044). Obrigatório; baseline T1285
+                    aplica-se quando o binding é HW RouterOS VLAN.
+      responses:
+        "201":
+          description: Sessão criada
+        "400":
+          description: requisicao_malformada
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: |
+            Conflito de pré-condição (ex.: lab_baseline_ausente quando baseline
+            bridge-lab/ether2 ausente no probe RO pré-sessão — T1285).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/automacao/sc134-write-sessions/{id}/revogar:
+    post:
+      operationId: revokeSc134WriteSession
+      summary: Revogar sessão escrita SC-134
+      description: |
+        Permissão: automation.window.manage.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Sessão revogada
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: sessao_nao_encontrada
+
+  /api/automacao/f2-cml-iosxe-write-sessions:
+    get:
+      operationId: listF2CmlIosxeWriteSessions
+      summary: Listar sessões escritas F2 CML IOS-XE
+      description: |
+        Permissão: automation.window.read.
+        Metadados da sessão server-side (≠ SC-134); sem segredo.
+      responses:
+        "200":
+          description: Lista de sessões
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createF2CmlIosxeWriteSession
+      summary: Abrir sessão escrita F2 CML IOS-XE
+      description: |
+        Permissão: automation.window.manage.
+        Estado server-side auditado (nunca cookie/header/env).
+        Tabela automation_f2_cml_iosxe_write_session — distinta de SC-134.
+        lab_cml_iosxe_vlan / slug HW CML exige sessão ativa no execute/rollback.
+        Janela máxima 2h.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              # B-044-F2: device_id obrigatório — sessão sem device não libera execute HW.
+              required: [starts_at, ends_at, justification, device_id]
+              additionalProperties: false
+              properties:
+                starts_at:
+                  type: string
+                  format: date-time
+                ends_at:
+                  type: string
+                  format: date-time
+                justification:
+                  type: string
+                  minLength: 5
+                  maxLength: 2000
+                backup_ref:
+                  type: string
+                  maxLength: 500
+                  nullable: true
+                device_id:
+                  type: string
+                  format: uuid
+                  description: |
+                    Dispositivo alvo da sessão (B-044-F2). Obrigatório; binding
+                    lab_cml_iosxe_vlan deve estar ativo.
+      responses:
+        "201":
+          description: Sessão criada
+        "400":
+          description: requisicao_malformada (incl. janela > 2h)
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: |
+            alvo_nao_laboratorio quando device_id não tem binding
+            lab_cml_iosxe_vlan ativo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/automacao/f2-cml-iosxe-write-sessions/{id}/revogar:
+    post:
+      operationId: revokeF2CmlIosxeWriteSession
+      summary: Revogar sessão escrita F2 CML IOS-XE
+      description: |
+        Permissão: automation.window.manage.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Sessão revogada
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: sessao_nao_encontrada
+
+  /api/automacao/f2-fortios-write-sessions:
+    get:
+      operationId: listF2FortiosWriteSessions
+      summary: Listar sessões escritas F2 FortiOS address_object
+      description: |
+        Permissão: automation.window.read.
+        Metadados da sessão server-side (SC-FTG-W ≠ SC-134 ≠ F2 CML); sem segredo.
+      responses:
+        "200":
+          description: Lista de sessões
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createF2FortiosWriteSession
+      summary: Abrir sessão escrita F2 FortiOS address_object
+      description: |
+        Permissão: automation.window.manage.
+        Estado server-side auditado (nunca cookie/header/env).
+        Tabela automation_f2_fortios_write_session — distinta de SC-134 e F2 CML.
+        lab_fortios_address_object / slug HW exige sessão ativa no execute/rollback.
+        backup_ref obrigatório (não vazio). Janela máxima 2h.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              # B-044-F2: device_id obrigatório — sessão sem device não libera execute HW.
+              required: [starts_at, ends_at, justification, backup_ref, device_id]
+              additionalProperties: false
+              properties:
+                starts_at:
+                  type: string
+                  format: date-time
+                ends_at:
+                  type: string
+                  format: date-time
+                justification:
+                  type: string
+                  minLength: 5
+                  maxLength: 2000
+                backup_ref:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                device_id:
+                  type: string
+                  format: uuid
+                  description: |
+                    Dispositivo alvo da sessão (B-044-F2). Obrigatório; binding
+                    lab_fortios_address_object deve estar ativo.
+      responses:
+        "201":
+          description: Sessão criada
+        "400":
+          description: |
+            requisicao_malformada (incl. janela > 2h) ou
+            f2_fortios_backup_ref_obrigatorio
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: |
+            alvo_nao_laboratorio quando device_id não tem binding
+            lab_fortios_address_object ativo; ou f2_fortios_write_ausente
+            quando o alias WRITE catalogado (fortigate-lab-write) não
+            está ativo — pré-condição / conflito de estado (H-F2-L1;
+            paridade CML credencial_write_ausente / precheck 409);
+            ou PENDING_HW_HOMOLOGATION / PRECHECK_PLAYBOOK_HASH_DIVERGE
+            quando catálogo PG ≠ pin de código (H-F2-M2); ou
+            f2_fortios_go_implicito_proibido quando claim/flags otimistas
+            tentam autorizar GO_REAL_SESSION no create (create ≠ live;
+            EXTERNAL RO/SoD/janela/T1422 permanecem intactos).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/automacao/f2-fortios-write-sessions/{id}/revogar:
+    post:
+      operationId: revokeF2FortiosWriteSession
+      summary: Revogar sessão escrita F2 FortiOS
+      description: |
+        Permissão: automation.window.manage.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Sessão revogada
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: sessao_nao_encontrada
+
+  /api/internal/automacao/awx/callback:
+    post:
+      operationId: awxCallbackLab
+      summary: Callback do serviço AWX (mTLS + claim)
+      security: []
+      description: |
+        Sem cookie. Identidade de serviço. org_id no corpo é ignorado.
+        Replay do mesmo execution_id + awx_job_id + estado terminal é idempotente.
+      responses:
+        "204":
+          description: Aplicado ou no-op idempotente
+        "401":
+          description: |
+            Sem mTLS ou claim. `error` é canal_nao_autenticado, identidade_recusada ou claim_invalida.
+        "409":
+          description: Estado incompatível
+        "422":
+          description: |
+            Corpo ou escopo inválido. `error` é evento_malformado ou escopo_inexistente.
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session
+
+  responses:
+    Forbidden:
+      description: RBAC negado; evento auditado antes da resposta
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ErrorResponse:
+      type: object
+      description: |
+        Payload real das rotas de automação. `error` é o código de domínio
+        (ou o rótulo da regra). Rotas que capturam DomainError localmente
+        repetem o mesmo valor em `code`. GET de plano, preview e execução
+        em 404 usa `error` de domínio e `code: not_found` (alias legado;
+        os dois strings permanecem). `authorize` devolve só
+        `{ error: acesso_negado }` para a auditoria não sofrer rollback.
+        Falha inesperada devolve só `{ error: erro_interno }`.
+        Nunca stack, segredo, fingerprint completo, caminho de cofre ou detalhe interno.
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorCode"
+        code:
+          description: |
+            Espelho de `error` quando a rota captura DomainError.
+            No 404 de leitura, alias legado `not_found`.
+          allOf:
+            - $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+          description: Descreve a regra, nunca o valor recebido
+
+    ErrorCode:
+      type: string
+      enum:
+        - auto_aprovacao_negada
+        - segregacao_funcoes
+        - plano_expirado
+        - playbook_nao_catalogado
+        - playbook_inativo
+        - rollback_nao_declarado
+        - rollback_indisponivel
+        - fora_da_janela
+        - alvo_fora_da_faixa
+        - alvo_nao_laboratorio
+        - limite_fornecedor
+        - policy_conflict
+        - awx_drift
+        - fora_do_piloto
+        - motor_indisponivel
+        - parametro_invalido_lab_routeros_vlan
+        - routeros_vlan_id_invalido
+        - routeros_bridge_ausente
+        - routeros_interface_ausente
+        - interface_fora_da_bridge
+        - routeros_vlan_conflito
+        - nome_colisao
+        - bridge_vlan_ambigua
+        - routeros_acesso_admin_falhou
+        - routeros_host_identity_divergente
+        - pos_checagem_divergente_routeros_vlan
+        - sessao_escrita_nao_autorizada
+        - f2_cml_iosxe_sessao_obrigatoria
+        - lab_baseline_ausente
+        - rollback_automatico_hw_proibido
+        # Códigos HTTP já emitidos (DomainError / rotas). Não remover membros anteriores.
+        - acesso_negado
+        - autenticacao_necessaria
+        - sem_escopo
+        - requisicao_malformada
+        - schema_invalido
+        - nao_autorizado
+        - not_found
+        - plano_nao_encontrado
+        - execucao_nao_encontrada
+        - sessao_nao_encontrada
+        - dispositivo_nao_encontrado
+        - dispositivo_ambiguo
+        - binding_lab_ambiguo
+        - content_hash_obrigatorio
+        - playbook_nao_lab_only
+        - preview_hash_divergente
+        - conflito_imperativo_pendente
+        - invalid_state_transition
+        - allowlist_vazia
+        - backup_ausente
+        - credencial_ausente
+        - credencial_write_ausente
+        - callback_audiencia_ausente
+        - claim_callback_indisponivel
+        - feature_set_nao_suporta_operacao
+        - parametro_invalido_lab_cml_iosxe_vlan
+        - parametro_invalido_lab_fortios_address
+        - f2_fortios_operacao_nao_permitida
+        - f2_fortios_sessao_obrigatoria
+        - f2_fortios_backup_ref_obrigatorio
+        - f2_fortios_device_divergente
+        - f2_fortios_write_ausente
+        - f2_fortios_go_implicito_proibido
+        - PENDING_HW_HOMOLOGATION
+        - PRECHECK_PLAYBOOK_HASH_DIVERGE
+        - correlation_id_cliente
+        - fortios_tls_validate_desligado
+        - type_nao_ipmask
+        - ssh_known_host_divergente
+        - plataforma_nao_fortios
+        - alvo_nao_laboratorio_fortios
+        - plataforma_nao_iosxe
+        - alvo_nao_laboratorio_cml_iosxe
+        - device_sem_credencial
+        - credencial_ro_ausente
+        - credencial_write_igual_ro
+        - device_ja_apontando_write
+        - device_credencial_nao_e_ro
+        - credencial_ro_restore_invalida
+        - restore_nao_e_alias_ro
+        - restore_deixou_write_como_primary
+        - restore_alias_inesperado
+        - cml_write_persistente_proibido
+        - cml_write_correlation_obrigatoria
+        - cml_write_correlation_divergente
+        - cml_write_device_divergente
+        - cml_write_ja_em_curso
+        - cml_write_transicao_ja_consumida
+        - cml_write_inconsistente_bloqueado
+        - cml_sessao_ativa_existente
+        - cml_sessao_revogada
+        - cml_rollback_sem_execucao
+        - cml_cleanup_pendente
+        - f2_cml_iosxe_sessao_expirada
+        - erro_interno
+        - canal_nao_autenticado
+        - evento_malformado
+        - identidade_recusada
+        - claim_invalida
+        - escopo_inexistente
+        - sem_permissao
+        - credencial_inexistente
+        - credencial_revogada
+        - credencial_de_outro_ambiente
+        - cofre_indisponivel
+        - segredo_inexistente
+        - f2_fortios_sessao_ativa_existente
+        - sc134_sessao_ativa_existente
+
+    AwxHealth:
+      type: object
+      required: [status, version_pin]
+      properties:
+        status:
+          type: string
+          enum: [declarada, saudavel, indisponivel, desalinhada]
+        version_pin:
+          type: string
+        label:
+          type: string
+        last_health_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    PlaybookAlignment:
+      type: object
+      required: [playbook_id, result, template_found, hash_matches, inventory_lab_only]
+      properties:
+        playbook_id:
+          type: string
+          format: uuid
+        result:
+          type: string
+          enum: [alinhado, awx_drift, motor_indisponivel]
+        template_found:
+          type: boolean
+        hash_matches:
+          type: boolean
+        inventory_lab_only:
+          type: boolean
+        content_hash:
+          type: string
+        checked_at:
+          type: string
+          format: date-time
+
+    LabClass:
+      type: string
+      enum: [simulador_iosxe_vlan, simulador_fortios_policy, lab_routeros_vlan, lab_cml_iosxe_vlan, lab_fortios_address_object]
+
+    LabInventoryBinding:
+      type: object
+      required: [id, device_id, lab_class, inventory_name, active]
+      properties:
+        id:
+          type: string
+          format: uuid
+        device_id:
+          type: string
+          format: uuid
+        lab_class:
+          $ref: "#/components/schemas/LabClass"
+        inventory_name:
+          type: string
+          description: Nome lógico; não é endereço
+        active:
+          type: boolean
+
+    LabInventoryBindingUpsert:
+      type: object
+      required: [device_id, lab_class, inventory_name, active]
+      properties:
+        device_id:
+          type: string
+          format: uuid
+        lab_class:
+          $ref: "#/components/schemas/LabClass"
+        inventory_name:
+          type: string
+        active:
+          type: boolean
+
+    # ADR-0039 C — campo aditivo no plano (read-only). Paths GET/POST de planos
+    # permanecem no v1/v2; não republicados aqui. Cliente nunca envia sod_policy.
+    AutomationPlan:
+      type: object
+      description: |
+        Extensão mínima do plano para o piloto lab RouterOS (ADR-0039 opção C).
+        Documenta `sod_policy` na resposta de leitura; sem paths novos neste yaml.
+        B-027: o papel leitor não recebe `intent_text` na resposta de GET
+        (o campo exigido no contrato v1 vale para os demais papéis).
+      properties:
+        sod_policy:
+          type: string
+          enum: [lab_rbac, strict]
+          readOnly: true
+          description: |
+            Definido só pelo servidor na criação (imutável).
+            lab_rbac: mesmo ator pode approve/execute se RBAC permitir (SoD de pessoas desligado).
+            strict: códigos auto_aprovacao_negada / segregacao_funcoes permanecem.

@@ -1,0 +1,85 @@
+openapi: 3.1.0
+info:
+  title: Worker — contrato interno v3 (Incremento 2)
+  version: "3.0.0"
+  description: |
+    Validação e descoberta somente-leitura em equipamentos multivendor.
+    INCOMPATÍVEL com v2: adiciona operações que abrem sessão SSH/API.
+
+    RELAÇÃO: probe-v2.yaml (1A.2) PRESERVADO — conectores e healthz.
+    v3 adiciona /v3/validations e /v3/discovery.
+
+    Invariantes:
+    - Segredo chega no corpo da requisição mTLS, usado e descartado — nunca logado.
+    - Worker NÃO acessa cofre nem PostgreSQL.
+    - Claim X-Service-Claim obrigatória com device_id, jti, credential_version.
+    - jti consumido via Redis; replay devolve resultado anterior (ADR-0006).
+    - Redis indisponível → 503 job_store_unavailable (falha fechada).
+
+servers:
+  - url: https://worker:8443
+
+security:
+  - mutualTLS: []
+
+paths:
+  /v3/validations:
+    post:
+      summary: Valida conectividade somente-leitura
+      operationId: validateDevice
+      parameters:
+        - name: X-Correlation-Id
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Service-Claim
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id, platform_id, address, port, auth_method, secret, fixed_addresses]
+              properties:
+                device_id: { type: string, format: uuid }
+                platform_id: { type: string }
+                address: { type: string }
+                port: { type: integer }
+                auth_method: { enum: [ssh_password, ssh_key, api_token, https_basic] }
+                secret:
+                  type: object
+                  description: Valor efêmero; nunca persistido no worker
+                fixed_addresses:
+                  type: array
+                  items: { type: string }
+                  description: IPs fixados pela aplicação pós-DNS
+      responses:
+        "200":
+          description: Veredito sanitizado (onze categorias ADR-0021)
+        "401": { description: Claim inválida }
+        "409": { description: jti já consumido — corpo devolve resultado anterior }
+        "503": { description: Redis indisponível }
+
+  /v3/discovery:
+    post:
+      summary: Coleta inventário mínimo read-only pós-validação
+      operationId: discoverDevice
+      description: Só após success; mesma sessão ou reconexão com mesmos guardas
+      responses:
+        "200": { description: Campos normalizados + partial flag }
+        "401": { description: Claim inválida }
+
+  /v3/capabilities:
+    get:
+      summary: Plataformas implementadas nesta versão
+      responses:
+        "200":
+          description: Lista vendor/platform/phase/auth_methods
+
+components:
+  securitySchemes:
+    mutualTLS:
+      type: mutualTLS

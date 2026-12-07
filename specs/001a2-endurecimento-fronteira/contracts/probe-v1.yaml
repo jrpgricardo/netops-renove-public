@@ -1,0 +1,202 @@
+openapi: 3.1.0
+info:
+  title: Worker — contrato interno v1 (Incremento 1A)
+  version: "1.1.0"
+  description: |
+    Fronteira de confiança entre a camada de aplicação e o serviço que, a partir
+    do Incremento 2, acessará equipamentos. Contrato versionado no caminho
+    (Princípio IV): mudança incompatível exige /v2.
+
+    ESCOPO DESTE INCREMENTO: canal autenticado e a verificação de preflight.
+    NÃO existe aqui nenhuma operação que abra conexão com equipamento, e o
+    preflight NÃO lê valor de segredo.
+
+    Invariantes:
+    - Nenhum campo transporta valor de segredo, em nenhuma direção.
+    - O preflight verifica EXISTÊNCIA da referência e AUTORIZAÇÃO DE POLÍTICA no
+      cofre. Não resolve, não lê e não materializa o segredo (FR-035).
+      A ausência de leitura é verificável na trilha do próprio cofre.
+    - NENHUMA operação deste incremento resolve o valor de um segredo (SR-008).
+      Não existe aqui operação que autentique contra sistema externo, portanto não
+      existe motivo legítimo para materializar um segredo. A verificação de
+      conector, que será a primeira a resolver valor, chega com o 1B por
+      /v1/connector-check — e mesmo lá o valor não cruza a fronteira de volta.
+    - O worker não acessa o banco. Suas recusas chegam à trilha pelo contrato
+      audit-ingest-v1 (ADR-0007).
+
+    Autenticação de serviço (FR-032, FR-033, ADR-0010):
+    - mTLS. O worker só aceita conexão de cliente cujo certificado é emitido pela
+      CA interna da instalação; encerra o handshake caso contrário.
+    - O worker valida APENAS a cadeia mTLS. Ele NÃO consulta service_identity: a
+      tabela vive no PostgreSQL, e FR-019 proíbe o worker de acessar o banco.
+    - Quem verifica a identidade de serviço contra service_identity — subject DN,
+      fingerprint, estado e ações autorizadas — é a APLICAÇÃO, antes de chamar.
+    - A aplicação apresenta o resultado dessa verificação em uma claim interna
+      assinada e de curta duração (X-Service-Claim). O worker valida assinatura,
+      expiração e audiência antes de qualquer trabalho.
+    - O worker NUNCA confia em org_id, environment_id ou permissão que chegue
+      solta no corpo. A claim é a única fonte de escopo e autorização do lado do
+      worker; o corpo serve à correlação e é confrontado com ela.
+
+servers:
+  - url: https://worker:8443
+    description: Rede interna da instalação, não exposta ao operador, mTLS obrigatório
+
+security:
+  - mutualTLS: []
+
+paths:
+  /v1/preflight:
+    post:
+      summary: Verifica se o worker poderia agir, sem ler segredo e sem tocar equipamento
+      operationId: preflight
+      parameters:
+        - name: X-Correlation-Id
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Service-Claim
+          in: header
+          required: true
+          description: |
+            Claim interna assinada e de curta duração, emitida pela aplicação
+            depois de verificar a identidade de serviço contra service_identity
+            (ADR-0010). Ausente, expirada, com audiência errada ou com assinatura
+            inválida resulta em 401 — nunca em execução com escopo do corpo.
+          schema: { $ref: "#/components/schemas/ServiceClaim" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreflightRequest" }
+      responses:
+        "200":
+          description: Preflight concluído — inclusive os desfechos negativos classificados
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PreflightResult" }
+        "400": { description: Requisição malformada — recusa registrada em escopo de sistema }
+        "401": { description: Claim ausente, expirada, de audiência errada ou com assinatura inválida }
+        "403": { description: Identidade de serviço não autorizada para esta operação, conforme a claim }
+
+
+  /v1/capabilities:
+    get:
+      summary: Tipos de autenticação reconhecidos por esta versão do worker
+      operationId: getCapabilities
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Capability" }
+
+  /healthz:
+    get:
+      summary: Saúde do worker e de suas dependências
+      description: Reporta o cofre; alimenta FR-038 e FR-039.
+      operationId: health
+      responses:
+        "200": { description: Operacional }
+        "503": { description: Dependência indisponível }
+
+components:
+  securitySchemes:
+    mutualTLS:
+      type: mutualTLS
+      description: |
+        Certificado de cliente emitido pela CA interna (FR-032). O worker valida a
+        cadeia; a verificação da identidade contra service_identity (FR-033) é da
+        aplicação, e chega ao worker pela claim assinada (ADR-0010).
+        Falha de certificado é classificada como erro_tls_certificado, NUNCA como
+        indisponibilidade (FR-034).
+
+  schemas:
+
+    ServiceClaim:
+      type: string
+      description: |
+        Token compacto assinado pela aplicação, de curta duração. Transporta a
+        identidade JÁ VERIFICADA, e nada mais que isso. Nenhum valor de segredo,
+        em nenhum campo (SR-008). Conteúdo declarado:
+          identity   — nome da identidade de serviço verificada
+          actions    — ações permitidas a ela, do authorized_actions da tabela
+          scope      — org_id e environment_id QUANDO verificáveis; ausente quando
+                       a operação não tem escopo de tenant. Ausente NÃO significa
+                       "qualquer escopo": significa escopo de sistema.
+          correlation_id — costura com a trilha e o log
+          aud        — audiência: o worker desta instalação
+          exp        — expiração curta; o worker recusa fora dela
+        A chave de assinatura vive no cofre e é rotacionada, nunca lida para
+        inspeção. O worker verifica; não emite.
+
+    PreflightRequest:
+      type: object
+      description: |
+        O escopo não vem daqui de forma confiável, e o worker não o aceita daqui.
+        Ele vem da claim assinada (X-Service-Claim), emitida pela aplicação depois
+        de verificar a identidade contra service_identity. Os campos org_id e
+        environment_id existem apenas para correlação e são CONFRONTADOS com a
+        claim — divergência resulta em recusa registrada em escopo de sistema, com
+        a divergência anotada, nunca no escopo alegado (FR-020, SR-005).
+      required: [job_id, org_id, environment_id, credential_ref]
+      additionalProperties: false
+      properties:
+        job_id: { type: string }
+        org_id: { type: string }
+        environment_id: { type: string }
+        credential_ref:
+          type: object
+          required: [credential_id, method, vault_path, vault_version]
+          additionalProperties: false
+          description: |
+            Somente referência. Um campo de valor de segredo aqui seria violação do
+            Princípio I e é rejeitado pelo additionalProperties: false.
+          properties:
+            credential_id: { type: string }
+            method: { type: string, enum: [ssh_password, ssh_key, api_token, https_basic] }
+            vault_path:
+              type: string
+              description: |
+                Precisa começar com o prefixo do par organização e ambiente
+                autorizado ao chamador. Fora do prefixo, recusado sem consulta.
+            vault_version:
+              type: integer
+              description: Versão cuja EXISTÊNCIA será verificada — nunca lida.
+        timeout_ms: { type: integer, default: 5000 }
+
+    PreflightResult:
+      type: object
+      required: [job_id, outcome, checked_at]
+      properties:
+        job_id: { type: string }
+        outcome:
+          type: string
+          enum:
+            - apto
+            - referencia_inexistente
+            - politica_negou
+            - cofre_indisponivel
+            - erro_tls_certificado
+            - escopo_nao_autorizado
+          description: |
+            'apto' significa que a referência existe e a política autoriza o
+            acesso — NÃO que o segredo foi lido. Os quatro desfechos negativos são
+            distintos entre si por decisão de FR-035: confundir "política negou"
+            com "cofre indisponível" manda o operador para o diagnóstico errado.
+        operator_message:
+          type: string
+          description: |
+            Texto acionável. Nunca contém valor, fragmento, comprimento, resumo nem
+            eco da credencial. Em erro_tls_certificado identifica o certificado.
+        checked_at: { type: string, format: date-time }
+        duration_ms: { type: integer }
+
+
+    Capability:
+      type: object
+      properties:
+        auth_method: { type: string, enum: [ssh_password, ssh_key, api_token, https_basic] }
+        supported: { type: boolean }
+        notes: { type: string }

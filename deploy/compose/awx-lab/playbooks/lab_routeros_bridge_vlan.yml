@@ -1,0 +1,128 @@
+---
+# Playbook homologado — RouterOS bridge-vlan (ADR-0034/0037 catálogo
+# `lab-routeros-vlan`). Alvo: SOMENTE o simulador `sim-routeros-vlan`
+# (ADR-0036). Nunca RB5009 nem IP de bancada neste inventário.
+#
+# Modelo D-7-05 B: bridge VLAN filtering (tagged/untagged); vlan_id ∈ 3000–3010.
+# Transporte: só `ansible.builtin.uri` — sem SSH, CLI, community.routeros.
+# Credencial: `credential_injection` efêmero (ADR-0035), HTTP Basic Auth
+# (`https_basic` / B-034) via uri url_username/url_password — sempre `no_log`.
+#
+# Vars (extra_vars / parameter_schema):
+#   vlan_id: int 3000–3010
+#   bridge: string
+#   tagged: list[string] (obrigatório se state=present)
+#   untagged: list[string] (opcional)
+#   name/comment: string opcional
+#   state: present|absent (default present)
+#
+# Compensação catalogada: `rollback_routeros_bridge_vlan.yml` (rollback_playbook_id).
+
+- name: Laboratório · RouterOS bridge-vlan
+  hosts: lab_routeros_vlan
+  gather_facts: false
+  vars:
+    vlan_state: "{{ state | default('present') }}"
+    vlan_id_int: "{{ vlan_id | int }}"
+    routeros_uri_user: >-
+      {{ credential_injection.fields.username | default('lab')
+         if credential_injection.fields is defined else 'lab' }}
+    routeros_uri_pass: >-
+      {{ credential_injection.fields.password | default('')
+         if credential_injection.fields is defined
+         else credential_injection.secret | default('') }}
+
+  tasks:
+    - name: Validar parâmetros bridge-vlan (faixa lab, sem CLI livre)
+      ansible.builtin.assert:
+        that:
+          - vlan_id is defined
+          - vlan_id_int | int >= 3000
+          - vlan_id_int | int <= 3010
+          - bridge is defined
+          - bridge | string | length > 0
+          - vlan_state in ["present", "absent"]
+          - vlan_state != "present" or (tagged is defined and tagged | length > 0)
+        fail_msg: "parametro_invalido_lab_routeros_vlan"
+
+    - name: Aplicar bridge-vlan no simulador (present)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ routeros_sim_port }}/rest/interface/bridge/vlan"
+        method: PUT
+        url_username: "{{ routeros_uri_user }}"
+        url_password: "{{ routeros_uri_pass }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          bridge: "{{ bridge }}"
+          vlan-ids: "{{ vlan_id_int | string }}"
+          tagged: "{{ tagged }}"
+          untagged: "{{ untagged | default([]) }}"
+          comment: "{{ name | default(comment | default('')) }}"
+        status_code: [200, 422, 500]
+      register: aplicacao
+      no_log: true
+      when: vlan_state == "present"
+
+    - name: Localizar entrada existente (absent)
+      ansible.builtin.uri:
+        url: >-
+          http://{{ ansible_host }}:{{ routeros_sim_port }}/rest/interface/bridge/vlan?bridge={{ bridge }}&vlan-ids={{ vlan_id_int }}
+        method: GET
+        url_username: "{{ routeros_uri_user }}"
+        url_password: "{{ routeros_uri_pass }}"
+        force_basic_auth: true
+        status_code: [200]
+      register: existentes_absent
+      no_log: true
+      when: vlan_state == "absent"
+
+    - name: Remover bridge-vlan no simulador (absent)
+      ansible.builtin.uri:
+        url: >-
+          http://{{ ansible_host }}:{{ routeros_sim_port }}/rest/interface/bridge/vlan/{{ existentes_absent.json[0]['.id'] }}
+        method: DELETE
+        url_username: "{{ routeros_uri_user }}"
+        url_password: "{{ routeros_uri_pass }}"
+        force_basic_auth: true
+        status_code: [200, 404, 500]
+      register: remocao
+      no_log: true
+      when:
+        - vlan_state == "absent"
+        - existentes_absent.json | length > 0
+
+    - name: Falhar se o simulador recusou a mudança
+      ansible.builtin.fail:
+        msg: "falha_aplicacao_lab_routeros_vlan"
+      when: >
+        (vlan_state == "present" and aplicacao.status | default(0) != 200)
+        or (vlan_state == "absent" and remocao is defined and remocao.status | default(200) == 500)
+
+    - name: Pós-checagem — leitura bridge-vlan (somente GET)
+      ansible.builtin.uri:
+        url: >-
+          http://{{ ansible_host }}:{{ routeros_sim_port }}/rest/interface/bridge/vlan?bridge={{ bridge }}&vlan-ids={{ vlan_id_int }}
+        method: GET
+        url_username: "{{ routeros_uri_user }}"
+        url_password: "{{ routeros_uri_pass }}"
+        force_basic_auth: true
+        status_code: [200]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar convergência (present)
+      ansible.builtin.assert:
+        that:
+          - pos_check.json | length == 1
+          - pos_check.json[0]['vlan-ids'] | string == (vlan_id_int | string)
+          - pos_check.json[0].bridge == bridge
+        fail_msg: "pos_checagem_divergente_routeros_vlan"
+      when: vlan_state == "present"
+
+    - name: Confirmar convergência (absent)
+      ansible.builtin.assert:
+        that:
+          - pos_check.json | length == 0
+        fail_msg: "pos_checagem_divergente_routeros_vlan"
+      when: vlan_state == "absent"

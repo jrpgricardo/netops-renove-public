@@ -1,0 +1,55 @@
+# Lab AWX — sobreposição ISOLADA SC-133 (mesmo COMPOSE_PROJECT_NAME do stack web).
+#
+# Separado de docker-compose.yml (D-6-02): NUNCA `-f` junto com o Compose principal.
+# Subir em segundo comando, após o edge do projeto isolado existir.
+#
+# Rede lab própria: 172.31.249.0/24 (bridge sc133lab0) — NÃO reusa W3/246 nem legado/253.
+# Rede-A: só awx-lab-api dual-home no edge do projeto isolado.
+# sim-routeros-vlan é OBRIGATÓRIO para T1240/SC-133 (ausente no overlay W3).
+services:
+  awx-lab-api:
+    environment:
+      NETOPS_CALLBACK_URL: ${AWX_LAB_CALLBACK_URL:-https://web:3443/api/internal/automacao/awx/callback}
+    volumes: !override
+      - ${NETOPS_AWX_SC133_STATE_DIR}/pki/awx-lab.crt:/etc/netops/pki/awx-lab.crt:ro
+      - ${NETOPS_AWX_SC133_STATE_DIR}/pki/awx-lab.key:/etc/netops/pki/awx-lab.key:ro
+      - ${NETOPS_AWX_SC133_STATE_DIR}/pki/ca.crt:/etc/netops/pki/ca.crt:ro
+    ports: !override
+      - "127.0.0.1:28600:8080"
+    networks: !override
+      netops-awx-lab:
+        ipv4_address: 172.31.249.10
+      netops-edge: {}
+
+  sim-iosxe-vlan:
+    ports: !override
+      - "127.0.0.1:28471:8470"
+    networks: !override
+      netops-awx-lab:
+        ipv4_address: 172.31.249.20
+
+  sim-fortios-policy:
+    ports: !override
+      - "127.0.0.1:28481:8480"
+    networks: !override
+      netops-awx-lab:
+        ipv4_address: 172.31.249.21
+
+  sim-routeros-vlan:
+    ports: !override
+      - "127.0.0.1:28491:8490"
+    networks: !override
+      netops-awx-lab:
+        ipv4_address: 172.31.249.22
+
+networks:
+  netops-awx-lab:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: sc133lab0
+    ipam:
+      config:
+        - subnet: 172.31.249.0/24
+  netops-edge:
+    external: true
+    name: netops-awx-sc133-routeros_netops-edge

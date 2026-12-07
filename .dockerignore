@@ -1,0 +1,24 @@
+node_modules/
+.next/
+dist/
+coverage/
+.git/
+.github/
+specs/
+docs/
+*.log
+.env
+.env.*
+!.env.example
+
+# MATERIAL DE IDENTIDADE NUNCA ENTRA EM CONTEXTO DE CONSTRUÇÃO.
+# Chave privada e certificado da instalação são montados em execução, somente
+# leitura — pô-los no contexto os copiaria para o daemon do Docker e os deixaria
+# a um `COPY` distraído de ir parar dentro de uma imagem.
+#
+# Também é o que quebrava a suíte de integração em 2026-08-29: depois que
+# `issue.sh` passou a rodar sob sudo, `ca.key` ficou 600 de root, e o processo
+# que empacota o contexto (usuário comum) falhava com EACCES — derrubando TODA
+# construção de imagem do Testcontainers, com sintoma que não diz nada sobre PKI.
+deploy/compose/pki/
+deploy/compose/claim-keys/

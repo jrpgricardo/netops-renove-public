@@ -1,0 +1,120 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * NetworkAI · design system (Fase 1).
+ * Tokens estáveis `--netops-*` (compat com páginas existentes) + tema claro/escuro.
+ * Claro = mockup 04; escuro = mockup 01 (NetOps V3 / navy).
+ * `html.dark` controla o tema (Tailwind darkMode: 'class').
+ */
+
+:root {
+  /* Conteúdo claro — contraste WCAG AA (≥4.5:1) vs bg/card */
+  --netops-bg: #f3f4f6;
+  --netops-bg-elevated: #ffffff;
+  --netops-card: #ffffff;
+  --netops-border: #e5e7eb;
+  --netops-accent: #1d4ed8;
+  --netops-accent-soft: #1e40af;
+  --netops-accent-strong: #1e3a8a;
+  --netops-text: #111827;
+  --netops-muted: #4b5563;
+  --netops-warn: #92400e;
+  --netops-danger: #b91c1c;
+  --netops-success: #047857;
+  /* Shell sidebar permanece escura nos dois temas (mockup 04) */
+  --netops-sidebar-bg: #0b1220;
+  --netops-sidebar-text: #e5e7eb;
+  --netops-sidebar-muted: #94a3b8;
+  --netops-sidebar-active: #2563eb;
+  --netops-topbar-bg: #ffffff;
+  --netops-hero-overlay: rgba(11, 18, 32, 0.72);
+  color-scheme: light;
+}
+
+html.dark {
+  --netops-bg: #0b1120;
+  --netops-bg-elevated: #111827;
+  --netops-card: #0f172a;
+  --netops-border: #1e293b;
+  --netops-accent: #38bdf8;
+  --netops-accent-soft: #7dd3fc;
+  /* Escuro o bastante para texto branco passar AA (o #0284c7 ficava ~4.1:1). */
+  --netops-accent-strong: #0369a1;
+  --netops-text: #f1f5f9;
+  --netops-muted: #94a3b8;
+  --netops-warn: #fbbf24;
+  --netops-danger: #f87171;
+  --netops-success: #34d399;
+  --netops-sidebar-bg: #070b14;
+  --netops-sidebar-text: #e2e8f0;
+  --netops-sidebar-muted: #94a3b8;
+  --netops-sidebar-active: #0369a1;
+  --netops-topbar-bg: #0f172a;
+  --netops-hero-overlay: rgba(7, 11, 20, 0.55);
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    background-color: var(--netops-bg);
+    color: var(--netops-text);
+  }
+}
+
+@layer components {
+  .netops-card {
+    @apply rounded-lg border p-4;
+    background-color: var(--netops-card);
+    border-color: var(--netops-border);
+  }
+
+  .netops-kpi-value {
+    @apply text-2xl font-semibold tracking-tight;
+    color: var(--netops-accent);
+  }
+
+  .netops-link {
+    color: var(--netops-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    @apply focus:outline-none focus:ring-2;
+  }
+
+  .netops-link:focus {
+    --tw-ring-color: var(--netops-accent);
+  }
+
+  .netops-btn-primary {
+    @apply rounded-md px-3 py-2 text-sm font-medium text-white focus:outline-none focus:ring-2;
+    background-color: var(--netops-accent-strong);
+  }
+
+  .netops-btn-primary:focus {
+    --tw-ring-color: var(--netops-accent);
+  }
+
+  .netops-empty {
+    @apply rounded-lg border border-dashed p-8 text-center text-sm;
+    border-color: var(--netops-border);
+    color: var(--netops-muted);
+  }
+}
+
+/*
+ * Fora de @layer e com !important para vencer utilitários Tailwind
+ * (`disabled:opacity-*`, `hover:bg-*`, `hover:opacity-*`), inclusive no hover.
+ * Cinza sólido + texto claro: ≥7:1 nos dois temas. Opacidade sobre o card
+ * derruba o contraste do texto branco.
+ */
+button:disabled,
+button:disabled:hover,
+button:disabled:focus,
+button:disabled:active {
+  opacity: 1 !important;
+  cursor: not-allowed;
+  background-color: #374151 !important;
+  color: #f9fafb !important;
+  border-color: #4b5563 !important;
+}

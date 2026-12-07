@@ -1,0 +1,223 @@
+openapi: 3.1.0
+info:
+  title: API de Produto NetOps — delta Incremento 4.1 (auth / sessão)
+  version: "1.0.0-41"
+  description: |
+    ADITIVO ao product-api-v1.yaml (1A.1). Declara APENAS as alterações de
+    contrato para POST /api/auth/login (B-005 / D1) e o endurecimento de
+    GET /api/session/scope (P0 erro_interno). Não remove nem renomeia rota
+    existente — permanece a mesma v1; quebra exigiria /v2.
+
+    Decisões PM D1 e D2 aprovadas em 2026-09-05. Planejamento apenas —
+    implementação fora deste marco de documentação.
+
+    Ausências deliberadas que o teste de contrato confirma:
+      - navegador NÃO usa 204 + Location como redirect (D1);
+      - cliente API NÃO depende de Location para pós-login;
+      - estado zero pares NÃO devolve 401 “credencial-like” (D2 / SR-010 rev.);
+      - falha de infra NÃO ecoa SQL, stack nem mensagem de driver (P0).
+
+servers:
+  - url: https://app
+    description: Superfície consumida pela interface, sob sessão
+
+security:
+  - sessionCookie: []
+
+paths:
+  /api/auth/login:
+    post:
+      summary: Autentica e cria sessão — destino pós-login conforme cliente
+      description: |
+        Resposta idêntica para login inexistente e segredo incorreto (FR-005,
+        SR-010). Bloqueio progressivo após tentativas falhas consecutivas.
+
+        Sucesso (credenciais válidas):
+          - Cliente navegador: HTTP 303 See Other + cabeçalho Location para o
+            destino correto (B-005). Identificação: Accept indicando HTML e/ou
+            cabeçalho X-NetOps-Client: browser.
+          - Cliente programático/API: HTTP 204 No Content, sem corpo; cookie
+            de sessão httpOnly. NÃO usar Location como contrato de redirect.
+
+        Destinos Location (somente navegador, após sessão criada):
+          - Mais de um par org+ambiente ativo e autorizado → /escopo (seletor)
+          - Exatamente um par → home já escopada desse par
+          - Zero pares → /sem-escopo (sessão válida + estado explícito sem
+            escopo; sem revelar nomes, contagens ou existência de outras orgs)
+            — D2; NÃO tratar como 401 de credencial.
+
+        Falha de infraestrutura no caminho (pool/DB etc.): HTTP 500 com corpo
+        estruturado error=erro_interno; sem detalhe interno (P0 / SR-041-04).
+      operationId: postAuthLogin41
+      security: []
+      parameters:
+        - name: Accept
+          in: header
+          required: false
+          description: |
+            Quando indica preferência por HTML, a resposta de sucesso MUST ser
+            303 + Location (navegador).
+          schema:
+            type: string
+            example: text/html,application/xhtml+xml
+        - name: X-NetOps-Client
+          in: header
+          required: false
+          description: |
+            Valor "browser" força o contrato de navegador (303 + Location)
+            mesmo quando Accept não indica HTML.
+          schema:
+            type: string
+            enum: [browser]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, password]
+              properties:
+                login:
+                  type: string
+                  description: Identificador de acesso do usuário (campo vigente na rota)
+                password:
+                  type: string
+                  format: password
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [login, password]
+              properties:
+                login:
+                  type: string
+                password:
+                  type: string
+                  format: password
+      responses:
+        "303":
+          description: |
+            Sessão criada (cookie httpOnly). Navegador: redirecionar para Location.
+            Proibido equivaler isto a 204+Location.
+          headers:
+            Location:
+              required: true
+              description: |
+                /escopo | home escopada do único par | /sem-escopo
+              schema:
+                type: string
+                examples:
+                  - /escopo
+                  - /sem-escopo
+            Set-Cookie:
+              description: Cookie de sessão httpOnly
+              schema:
+                type: string
+        "204":
+          description: |
+            Sessão criada (cookie httpOnly). Cliente API/programático — sem corpo.
+            Sem contrato de Location para redirect.
+          headers:
+            Set-Cookie:
+              description: Cookie de sessão httpOnly
+              schema:
+                type: string
+        "401":
+          description: |
+            Credenciais inválidas — mensagem genérica (indistinguível).
+            Não usar para zero pares com credenciais válidas (D2).
+        "429":
+          description: Bloqueio temporário ativo
+        "500":
+          description: |
+            Falha de infraestrutura sanitizada (P0). Corpo sem SQL/stack/driver.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErroInterno"
+
+  /api/session/scope:
+    get:
+      summary: Lista os pares organização e ambiente a que o usuário tem acesso
+      description: |
+        Retorna apenas o que o usuário pode acessar; ambientes sem perfil ou **arquivados**
+        não aparecem (FR-002, FR-006). Com sessão válida e zero pares elegíveis, a lista é
+        vazia — estado sem escopo — sem revelar existência de outras organizações (D2,
+        SR-041-03; alinhado a FR-006 estado b do 1A.1).
+
+        Falha de infraestrutura: HTTP 500 com error=erro_interno (P0 /
+        SR-041-04), alinhado ao padrão sanitizado das demais rotas de sessão.
+      operationId: getSessionScope41
+      responses:
+        "200":
+          description: |
+            Lista de **pares** autorizados (domínio). Wire JSON: propriedade `scopes`
+            (Opção A 2026-09-06; nunca `pairs` como chave). Lista vazia = sem escopo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scopes]
+                properties:
+                  scopes:
+                    type: array
+                    description: |
+                      Pares organização+ambiente elegíveis (linguagem de domínio: “pares”).
+                      Chave JSON de wire: `scopes` (alinhada ao runtime / Opção A, 2026-09-06).
+                      Lista vazia = estado sem escopo (D2 / FR-006 b).
+                    items:
+                      type: object
+                      required: [org_id, environment_id, role, org_name, env_name]
+                      properties:
+                        org_id:
+                          type: string
+                          format: uuid
+                        environment_id:
+                          type: string
+                          format: uuid
+                          description: Ambiente ativo (`status=ativo`); arquivados não aparecem
+                        role:
+                          type: string
+                          description: Perfil do usuário neste par
+                        org_name:
+                          type: string
+                          description: Apenas orgs às quais o usuário tem acesso
+                        env_name:
+                          type: string
+                        env_slug:
+                          type: string
+                          description: Slug do ambiente (opcional na UI)        "401":
+          description: Sem sessão autenticada
+        "500":
+          description: |
+            Falha de infraestrutura sanitizada (P0). Corpo sem SQL/stack/driver.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErroInterno"
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: netops_session
+      description: Cookie de sessão httpOnly emitido no login
+
+  schemas:
+    ErroInterno:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [erro_interno]
+          description: |
+            Código estável para falha de infraestrutura. MUST NOT diferenciar
+            causa interna ao cliente (SR-041-04).
+        message:
+          type: string
+          description: Mensagem genérica opcional — nunca detalhe de driver/stack
+        correlation_id:
+          type: string
+          format: uuid
+          description: Se o padrão vigente de API emitir correlation_id em erros

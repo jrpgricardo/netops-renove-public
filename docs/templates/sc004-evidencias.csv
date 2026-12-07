@@ -1,0 +1,3 @@
+data_execucao,ambiente_id,dispositivo_id,hostname_cadastro,ip_gerencia,fabricante_declarado,fabricante_descoberto,modelo_descoberto,os_version_descoberta,veredito_validacao,host_identity_confirmado,conta_denominador,conta_numerador,operador,observacoes
+2026-09-01,lab-renove-01,00000000-0000-4000-8000-000000000001,sw-core-01,203.0.113.10,cisco,cisco,C9200-24P,17.09.04,success,nao_aplicavel,sim,sim,engenheiro.lab,exemplo sanitizado — substituir por execução real do piloto
+2026-09-01,lab-renove-01,00000000-0000-4000-8000-000000000002,sw-dist-02,203.0.113.11,cisco,cisco,C9200-24P,,success,nao_aplicavel,sim,nao,engenheiro.lab,exemplo — os_version ausente; conta_numerador=nao

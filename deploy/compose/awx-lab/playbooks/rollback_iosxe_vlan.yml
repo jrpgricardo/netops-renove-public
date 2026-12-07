@@ -1,0 +1,54 @@
+---
+# Rollback catalogado — Cisco IOS-XE VLAN (ADR-0034 `rollback_playbook_id`).
+# Playbook DEDICADO de compensação: força `state=absent` independente do que
+# tiver sido pedido no launch original. Não reaproveita `lab_iosxe_vlan.yml`
+# por design — o catálogo trata ida e compensação como duas linhas distintas
+# (Corte B), cada uma com seu próprio hash e `awx_job_template_id`.
+#
+# Vars esperadas: vlan_id (obrigatório). `name` é ignorado.
+
+- name: Rollback · Cisco IOS-XE VLAN
+  hosts: lab_iosxe_vlan
+  gather_facts: false
+
+  tasks:
+    - name: Validar parâmetro do catálogo
+      ansible.builtin.assert:
+        that:
+          - vlan_id is defined
+          - vlan_id | string | length > 0
+        fail_msg: "parametro_invalido_rollback_iosxe_vlan"
+
+    - name: Remover VLAN no simulador (compensação)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ iosxe_sim_port }}/vlans/{{ vlan_id }}"
+        method: PUT
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        body_format: json
+        body:
+          state: absent
+        status_code: [200, 500]
+      register: aplicacao
+      no_log: true
+
+    - name: Falhar se o simulador recusou a remoção
+      ansible.builtin.fail:
+        msg: "falha_rollback_iosxe_vlan"
+      when: aplicacao.status == 500
+
+    - name: Pós-checagem — confirmar remoção (somente GET)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ iosxe_sim_port }}/vlans/{{ vlan_id }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        status_code: [200, 404]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar VLAN ausente
+      ansible.builtin.assert:
+        that:
+          - pos_check.status == 404
+        fail_msg: "rollback_nao_convergiu_iosxe_vlan"

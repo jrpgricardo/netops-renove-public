@@ -1,0 +1,208 @@
+---
+# Playbook HW — CML IOS-XE VLAN (F2 / SC-CML-IOSXE-W prep).
+# Slug catálogo: `lab-cml-iosxe-vlan`. NÃO reutiliza `lab_iosxe_vlan.yml`
+# (simulador HTTP :8470 / ADR-0036).
+#
+# Transporte: SSH CLI tipada via openssh + sshpass no controlador AWX Lab.
+# Destino: SOMENTE `extra_vars.target` em runtime. Credencial: `credential_injection`
+# (`ssh_password` — password em fields.password ou secret) com `no_log`.
+# Host identity: exige `ssh_known_host_entry` (linha known_hosts) — fail-closed.
+#
+# Vars: vlan_id 3100–3110, vlan_name (se present; T1392 — nunca extra_var `name`),
+# state present|absent. Compensação: `rollback_cml_iosxe_vlan.yml`.
+#
+# Nota ioll2-xe (2026-09-23): SSH remoto one-liner com `;` NÃO aplica `vlan` /
+# `configure terminal` neste feature set. Usar `ssh -tt` + stdin multilinha.
+#
+# T1391: rc do wrapper `ssh -tt` NÃO decide sozinho. Sucesso = pós-condição
+# factual (present/absent) sem erro de transporte/CLI.
+# T1392: rótulo via `vlan_name` (não `name` — reservado Ansible).
+
+- name: Laboratório HW · CML IOS-XE VLAN
+  hosts: lab_cml_iosxe_vlan
+  gather_facts: false
+  vars:
+    vlan_state: "{{ state | default('present') }}"
+    vlan_id_int: "{{ vlan_id | int }}"
+    vlan_label: "{{ vlan_name | default('') }}"
+    iosxe_ssh_user: "{{ credential_injection.fields.username | default(ssh_user | default('admin')) }}"
+    iosxe_ssh_pass: "{{ credential_injection.fields.password | default(credential_injection.secret | default('')) }}"
+    iosxe_known_hosts: "/tmp/iosxe_cml_vlan_{{ vlan_id_int }}.known_hosts"
+    iosxe_show_out: "/tmp/iosxe_cml_vlan_{{ vlan_id_int }}_show.txt"
+    iosxe_ssh_base: >-
+      sshpass -e ssh -tt
+      -o StrictHostKeyChecking=yes
+      -o UserKnownHostsFile={{ iosxe_known_hosts }}
+      -o PreferredAuthentications=password
+      -o PubkeyAuthentication=no
+      -o ConnectTimeout=15
+      {{ iosxe_ssh_user }}@{{ target }}
+
+  tasks:
+    - name: Validar target runtime e credential_injection (fail-closed)
+      ansible.builtin.assert:
+        that:
+          - target is defined
+          - target | string | length > 0
+          - "'8470' not in (target | string)"
+          - "'8490' not in (target | string)"
+          - "'http://' not in (target | string)"
+          - "'https://' not in (target | string)"
+          - credential_injection is defined
+          - iosxe_ssh_pass | string | length > 0
+          - ssh_known_host_entry is defined
+          - ssh_known_host_entry | string | length > 0
+        fail_msg: "parametro_invalido_lab_cml_iosxe_vlan"
+
+    - name: Validar parâmetros VLAN CML (faixa lab D-CML-06)
+      ansible.builtin.assert:
+        that:
+          - vlan_id is defined
+          - vlan_id_int | int >= 3100
+          - vlan_id_int | int <= 3110
+          - vlan_state in ["present", "absent"]
+          - vlan_state != "present" or (vlan_label | string | length > 0)
+          - vlan_state != "present" or (vlan_label | regex_search('^[A-Za-z0-9_-]+$'))
+        fail_msg: "parametro_invalido_lab_cml_iosxe_vlan"
+
+    - name: Materializar known_hosts efêmero (host identity)
+      ansible.builtin.copy:
+        content: "{{ ssh_known_host_entry }}\n"
+        dest: "{{ iosxe_known_hosts }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Pós-checagem prévia — show vlan id
+      ansible.builtin.shell: |
+        set +e
+        {{ iosxe_ssh_base }} <<EOF >{{ iosxe_show_out }} 2>&1
+        show vlan id {{ vlan_id_int }}
+        exit
+        EOF
+        RC=$?
+        cat {{ iosxe_show_out }}
+        exit $RC
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ iosxe_ssh_pass }}"
+      register: vlan_antes
+      changed_when: false
+      failed_when: >-
+        ('permission denied' in (vlan_antes.stdout | default('') | lower))
+        or ('connection refused' in (vlan_antes.stdout | default('') | lower))
+        or ('connection timed out' in (vlan_antes.stdout | default('') | lower))
+        or ('host key verification failed' in (vlan_antes.stdout | default('') | lower))
+        or ('authentication failed' in (vlan_antes.stdout | default('') | lower))
+        or ('sshpass: failed' in (vlan_antes.stdout | default('') | lower))
+
+    - name: Aplicar VLAN HW (present)
+      ansible.builtin.shell: |
+        set +e
+        {{ iosxe_ssh_base }} <<EOF
+        configure terminal
+        vlan {{ vlan_id_int }}
+        name {{ vlan_label }}
+        end
+        exit
+        EOF
+        exit $?
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ iosxe_ssh_pass }}"
+      register: aplicacao
+      when:
+        - vlan_state == "present"
+        - >-
+          ('not found in current vlan database' in (vlan_antes.stdout | default('') | lower))
+          or (vlan_label not in (vlan_antes.stdout | default('')))
+      failed_when: >-
+        ('permission denied' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+        or ('connection refused' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+        or ('connection timed out' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+        or ('host key verification failed' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+        or ('authentication failed' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+        or ('sshpass: failed' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+        or ('% invalid input' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+        or ('incomplete command' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+        or ('ambiguous command' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+        or ('unknown command' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+        or ('privilege' in ((((aplicacao.stdout | default('')) ~ (aplicacao.stderr | default(''))) | lower)))
+
+    - name: Remover VLAN HW (absent)
+      ansible.builtin.shell: |
+        set +e
+        {{ iosxe_ssh_base }} <<EOF
+        configure terminal
+        no vlan {{ vlan_id_int }}
+        end
+        exit
+        EOF
+        exit $?
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ iosxe_ssh_pass }}"
+      register: remocao
+      when: vlan_state == "absent"
+      failed_when: >-
+        ('permission denied' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('connection refused' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('connection timed out' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('host key verification failed' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('authentication failed' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('sshpass: failed' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('% invalid input' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('incomplete command' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('ambiguous command' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('unknown command' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+        or ('privilege' in ((((remocao.stdout | default('')) ~ (remocao.stderr | default(''))) | lower)))
+
+    - name: Pós-checagem HW independente — show vlan id (T1391)
+      ansible.builtin.shell: |
+        set +e
+        {{ iosxe_ssh_base }} <<EOF >{{ iosxe_show_out }} 2>&1
+        show vlan id {{ vlan_id_int }}
+        exit
+        EOF
+        RC=$?
+        cat {{ iosxe_show_out }}
+        exit $RC
+      args:
+        executable: /bin/bash
+      environment:
+        SSHPASS: "{{ iosxe_ssh_pass }}"
+      register: pos_check
+      changed_when: false
+      failed_when: >-
+        ('permission denied' in (pos_check.stdout | default('') | lower))
+        or ('connection refused' in (pos_check.stdout | default('') | lower))
+        or ('connection timed out' in (pos_check.stdout | default('') | lower))
+        or ('host key verification failed' in (pos_check.stdout | default('') | lower))
+        or ('authentication failed' in (pos_check.stdout | default('') | lower))
+        or ('sshpass: failed' in (pos_check.stdout | default('') | lower))
+
+    - name: Materializar fato de pós-check (evitar censura no_log em assert)
+      ansible.builtin.set_fact:
+        iosxe_pos_out: "{{ pos_check.stdout | default('') }}"
+
+    - name: Falhar se pós-check não produziu saída utilizável
+      ansible.builtin.fail:
+        msg: "pos_checagem_indisponivel_lab_cml_iosxe_vlan"
+      when: (iosxe_pos_out | trim | length) == 0
+
+    - name: Confirmar convergência HW (present)
+      ansible.builtin.assert:
+        that:
+          - "'not found in current vlan database' not in (iosxe_pos_out | lower)"
+          - vlan_label in iosxe_pos_out
+        fail_msg: "pos_checagem_divergente_lab_cml_iosxe_vlan"
+      when: vlan_state == "present"
+
+    - name: Confirmar convergência HW (absent)
+      ansible.builtin.assert:
+        that:
+          - "'not found in current vlan database' in (iosxe_pos_out | lower)"
+        fail_msg: "pos_checagem_divergente_lab_cml_iosxe_vlan"
+      when: vlan_state == "absent"

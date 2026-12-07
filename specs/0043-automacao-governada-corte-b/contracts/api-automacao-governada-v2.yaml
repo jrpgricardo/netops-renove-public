@@ -1,0 +1,690 @@
+openapi: "3.1.0"
+info:
+  title: NetOps — Automação Governada por IA — Corte B
+  version: "2.0"
+  description: |
+    Contratos de API para execução governada (Incremento 5 / Corte B).
+
+    **Status**: Aprovado pelo PM (D-5-B-01…10, 2026-09-11). Versão de contrato 2.0.
+
+    Complementa `api-automacao-governada-v1.yaml` (planos até `aprovado`). Rotas v1
+    permanecem; este documento adiciona catálogo, execução, janela e limites.
+
+    Restrições absolutas:
+    - Escrita em equipamento somente via AWX + playbook catalogado.
+    - Sem LLM real. Sem tickets/ITSM. Sem W5/W6 do Incremento 4.1.
+    - Nenhum valor de segredo, credencial, token ou config bruta de senha na resposta.
+    - Autoexecução / IA disparando escrita: negadas.
+    - Callback interno não confia em `org_id` no corpo.
+    - Execução parcial não pode ser serializada como sucesso.
+    - Piloto vendor/classe: cisco_ios_xe/vlan e fortios/firewall_policy apenas.
+
+    Papéis: ver `permission-matrix.md` v1.0 (**sem células `?`**). RBAC nega por padrão.
+
+security:
+  - cookieAuth: []
+
+paths:
+  /api/automacao/catalogo/playbooks:
+    get:
+      operationId: listPlaybooks
+      summary: Listar playbooks tipados do par ativo
+      description: Permissão: automation.catalog.read.
+      responses:
+        "200":
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Playbook"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: publishPlaybook
+      summary: Publicar versão de playbook (D-5-B-05)
+      description: |
+        Permissão: automation.catalog.publish.
+        Risco alto exige rollback_declared=true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaybookPublish"
+      responses:
+        "201":
+          description: Publicado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Playbook"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: rollback_nao_declarado, schema_invalido
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/automacao/catalogo/playbooks/{id}:
+    get:
+      operationId: getPlaybook
+      summary: Obter playbook
+      description: |
+        Permissão: automation.catalog.read.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Playbook"
+        "400":
+          description: requisicao_malformada
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: playbook_nao_catalogado — não encontrado no par ativo
+
+  /api/automacao/planos/{id}/executar:
+    post:
+      operationId: executePlan
+      summary: Disparar execução AWX de plano aprovado
+      description: |
+        Permissão: automation.plan.execute (D-5-B-01).
+        Exige plano aprovado, playbook ativo, pré-checagens, janela (D-5-B-03)
+        e segregação (D-5-B-02). Auditoria fail-closed na mesma transação (FR-100).
+        Não chama AWX se recordAudit falhar.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [playbook_id]
+              properties:
+                playbook_id:
+                  type: string
+                  format: uuid
+                window_id:
+                  type: string
+                  format: uuid
+                  nullable: true
+                parameters:
+                  type: object
+                  description: Parâmetros no schema do playbook; sem segredos
+      responses:
+        "202":
+          description: Execução enfileirada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Execution"
+        "401":
+          description: Não autenticado
+        "403":
+          description: Sem permissão, segregacao_funcoes (evento auditado)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: |
+            invalid_state_transition, playbook_nao_catalogado, playbook_inativo,
+            fora_da_janela, alvo_fora_da_faixa, limite_fornecedor, motor_indisponivel
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: erro_interno — falha de auditoria reverte; sem job AWX
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/automacao/execucoes:
+    get:
+      operationId: listExecutions
+      summary: Listar execuções do par ativo
+      description: |
+        Permissão: automation.execution.read.
+        Sem `plan_id`, a lista continua paginada em 50, das mais recentes do par.
+        `plan_id` filtra no banco antes da ordenação e do limite. O formato de cada
+        item não muda. `papel=ida` restringe à execução de origem daquele plano
+        (`compensates_execution_id` nulo), também antes do limite, sem excluir
+        status terminal. Ausência de itens significa ausência nessa consulta.
+      parameters:
+        - name: plan_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Plano do par ativo. Identificador inválido é recusado.
+        - name: papel
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ida]
+          description: |
+            Só com `plan_id`. `ida` pede a execução de origem, não a compensação.
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, intencoes_sem_desfecho]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Execution"
+                  intencoes_sem_desfecho:
+                    type: array
+                    description: |
+                      Contagem e timestamps das intenções sem desfecho no par
+                      ativo (pendente, tentativa_iniciada, resultado_incerto).
+                      Não classifica atraso, não altera estado e não relança.
+                    items:
+                      type: object
+                      required: [status, total, mais_antiga, atualizada_em]
+                      properties:
+                        status:
+                          type: string
+                          enum: [pendente, tentativa_iniciada, resultado_incerto]
+                        total:
+                          type: integer
+                        mais_antiga:
+                          type: string
+                          format: date-time
+                        atualizada_em:
+                          type: string
+                          format: date-time
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/automacao/execucoes/{id}:
+    get:
+      operationId: getExecution
+      description: |
+        Permissão: automation.execution.read.
+      summary: Status real da execução (parcial explícito)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Execution"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Não encontrado no par ativo
+
+  /api/automacao/execucoes/{id}/cancelar:
+    post:
+      operationId: cancelExecution
+      description: |
+        Permissão: automation.execution.cancel.
+      summary: Cancelar job (FR-092)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Execution"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: invalid_state_transition — job não cancelável com segurança
+
+  /api/automacao/execucoes/{id}/rollback:
+    post:
+      operationId: rollbackExecution
+      description: |
+        Permissão: automation.execution.rollback.
+      summary: Compensação via playbook declarado (D-5-B-04)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Execution"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: rollback_indisponivel, invalid_state_transition
+
+  /api/automacao/janelas:
+    get:
+      operationId: listWindows
+      description: |
+        Permissão: automation.window.read.
+      summary: Listar janelas de mudança
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChangeWindow"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createWindow
+      description: |
+        Permissão: automation.window.manage.
+      summary: Criar janela (sem campo de ticket)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeWindowCreate"
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeWindow"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: justificativa ou período inválido
+
+  /api/automacao/limites-escrita:
+    get:
+      operationId: listVendorLimits
+      description: |
+        Permissão: automation.vendor_limit.read.
+      summary: Limites de escrita por fornecedor
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/VendorWriteLimit"
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: putVendorLimits
+      description: |
+        Permissão: automation.vendor_limit.manage.
+      summary: Substituir limites do par (deny-by-default se vazio)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/VendorWriteLimit"
+      responses:
+        "200":
+          description: Atualizado e auditado
+        "401":
+          description: Não autenticado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/internal/automacao/awx/callback:
+    post:
+      operationId: awxCallback
+      summary: Callback de job AWX
+      description: |
+        Sem cookie de usuário. Identidade de serviço mTLS + claim interna (ADR-0030).
+        org_id no JSON é ignorado. Atualiza status real; parcial ≠ sucesso.
+      security:
+        - mtlsInternal: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AwxCallback"
+      responses:
+        "204":
+          description: Aceito e auditado
+        "401":
+          description: Identidade interna inválida
+        "409":
+          description: invalid_state_transition
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: netops_session
+    mtlsInternal:
+      type: mutualTLS
+      description: Cadeia mTLS + claim interna assinada; nunca org_id solto no corpo
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    Forbidden:
+      description: Papel sem permissão ou recurso de outro par
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error, code]
+      properties:
+        error:
+          type: string
+          description: Descreve a regra, nunca o valor recebido
+        code:
+          type: string
+          enum:
+            - invalid_state_transition
+            - auto_aprovacao_negada
+            - segregacao_funcoes
+            - plano_expirado
+            - playbook_nao_catalogado
+            - playbook_inativo
+            - rollback_nao_declarado
+            - rollback_indisponivel
+            - fora_da_janela
+            - alvo_fora_da_faixa
+            - limite_fornecedor
+            - policy_conflict
+            - motor_indisponivel
+            - erro_interno
+
+    Playbook:
+      type: object
+      required:
+        - id
+        - slug
+        - playbook_type
+        - risk
+        - rollback_declared
+        - active
+        - version
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        purpose:
+          type: string
+        playbook_type:
+          type: string
+        platforms:
+          type: array
+          items:
+            type: string
+        risk:
+          type: string
+          enum: [baixo, medio, alto]
+        parameter_schema:
+          type: object
+        rollback_declared:
+          type: boolean
+        rollback_conditions:
+          type: string
+          nullable: true
+        active:
+          type: boolean
+        version:
+          type: integer
+
+    PlaybookPublish:
+      type: object
+      required: [slug, name, playbook_type, risk, parameter_schema, rollback_declared, awx_job_template_id]
+      properties:
+        slug:
+          type: string
+        name:
+          type: string
+        purpose:
+          type: string
+        playbook_type:
+          type: string
+        platforms:
+          type: array
+          items:
+            type: string
+        risk:
+          type: string
+          enum: [baixo, medio, alto]
+        parameter_schema:
+          type: object
+        rollback_declared:
+          type: boolean
+        rollback_conditions:
+          type: string
+        awx_job_template_id:
+          type: string
+          description: Identificador de job template; não é credencial
+
+    ExecutionStatus:
+      type: string
+      enum:
+        - enfileirado
+        - precheck
+        - em_execucao
+        - pos_checagem
+        - sucesso
+        - sucesso_parcial
+        - falhou
+        - pos_checagem_falhou
+        - cancelado
+        - rollback_pendente
+        - rollback_em_execucao
+        - rollback_concluido
+        - rollback_falhou
+
+    Execution:
+      type: object
+      required: [id, plan_id, playbook_id, status, correlation_id]
+      properties:
+        id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+        playbook_id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/ExecutionStatus"
+        awx_job_id:
+          type: string
+          nullable: true
+        correlation_id:
+          type: string
+        compensates_execution_id:
+          type: string
+          format: uuid
+          nullable: true
+        partial_targets:
+          type: object
+          nullable: true
+          description: Alvos concluídos, falhos e não iniciados
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        rollback_intent:
+          type: object
+          nullable: true
+          description: |
+            Intenção de rollback automático da execução de ida, quando existir.
+            Só estes campos. Sem segredo, payload ou extra_vars.
+            compensation_execution_id é nulo quando não há exatamente uma compensação.
+          required: [status, created_at, updated_at, execution_id, correlation_id, diagnostico]
+          properties:
+            status:
+              type: string
+              enum:
+                - pendente
+                - tentativa_iniciada
+                - launch_confirmado
+                - resultado_incerto
+                - recusa_definitiva
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+            execution_id:
+              type: string
+              format: uuid
+              description: Execução de ida que originou a intenção.
+            compensation_execution_id:
+              type: string
+              format: uuid
+              nullable: true
+            correlation_id:
+              type: string
+            diagnostico:
+              type: string
+
+    ChangeWindow:
+      type: object
+      required: [id, starts_at, ends_at, justification]
+      properties:
+        id:
+          type: string
+          format: uuid
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        justification:
+          type: string
+        risk_scope:
+          type: array
+          items:
+            type: string
+
+    ChangeWindowCreate:
+      type: object
+      required: [starts_at, ends_at, justification]
+      properties:
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        justification:
+          type: string
+        risk_scope:
+          type: array
+          items:
+            type: string
+        rollback_plan_ref:
+          type: string
+
+    VendorWriteLimit:
+      type: object
+      required: [vendor, command_class, allowed]
+      properties:
+        vendor:
+          type: string
+        command_class:
+          type: string
+        allowed:
+          type: boolean
+
+    AwxCallback:
+      type: object
+      required: [execution_id, awx_job_id, status]
+      properties:
+        execution_id:
+          type: string
+          format: uuid
+        awx_job_id:
+          type: string
+        status:
+          $ref: "#/components/schemas/ExecutionStatus"
+        partial_targets:
+          type: object
+          nullable: true
+        org_id:
+          type: string
+          description: Se presente, MUST ser ignorado (SR-099)

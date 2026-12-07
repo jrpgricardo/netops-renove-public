@@ -1,0 +1,68 @@
+# Sobreposição ISOLADA — validação Incremento 3A (T533–T537).
+#
+# Usar SOMENTE com:
+#   COMPOSE_PROJECT_NAME=netops-inc3a-validation
+#   NETOPS_INC3A_STATE_DIR apontando para diretório efêmero (PKI, .env, claim-keys).
+#
+# Redes e bridges próprias — não colidem com o stack legado `compose_*`.
+# Portas publicadas alternativas — não colidem com :3000 / :18443 / :18444.
+# `!override` evita acumular portas/volumes das sobreposições de teste legadas.
+services:
+  web:
+    ports: !override
+      - "13000:3000"
+    environment:
+      CONNECTOR_ALLOWLIST: 172.31.251.1
+    volumes: !override
+      - ${NETOPS_INC3A_STATE_DIR}/pki/ca.crt:/etc/netops/pki/ca.crt:ro
+      - ${NETOPS_INC3A_STATE_DIR}/pki/app.crt:/etc/netops/pki/app.crt:ro
+      - ${NETOPS_INC3A_STATE_DIR}/pki/app.key:/etc/netops/pki/app.key:ro
+      - ${NETOPS_INC3A_STATE_DIR}/claim-keys:/etc/netops/claim-keys:ro
+
+  worker:
+    volumes: !override
+      - ${NETOPS_INC3A_STATE_DIR}/pki/ca.crt:/etc/netops/pki/ca.crt:ro
+      - ${NETOPS_INC3A_STATE_DIR}/pki/worker.crt:/etc/netops/pki/worker.crt:ro
+      - ${NETOPS_INC3A_STATE_DIR}/pki/worker.key:/etc/netops/pki/worker.key:ro
+      - ${NETOPS_INC3A_STATE_DIR}/claim-keys:/etc/netops/claim-keys:ro
+
+  simulador:
+    ports: !override
+      - "28443:8443"
+    volumes: !override
+      - ${NETOPS_INC3A_STATE_DIR}/pki/simulador.crt:/etc/netops/pki/simulador.crt:ro
+      - ${NETOPS_INC3A_STATE_DIR}/pki/simulador.key:/etc/netops/pki/simulador.key:ro
+    networks: !override
+      netops-cliente:
+        ipv4_address: 172.31.252.10
+
+  sim-nautobot:
+    ports: !override
+      - "28444:8444"
+    volumes: !override
+      - ${NETOPS_INC3A_STATE_DIR}/pki/simulador.crt:/etc/netops/pki/simulador.crt:ro
+      - ${NETOPS_INC3A_STATE_DIR}/pki/simulador.key:/etc/netops/pki/simulador.key:ro
+    networks: !override
+      netops-cliente:
+        ipv4_address: 172.31.252.11
+
+networks:
+  netops-data:
+    driver_opts:
+      # IFNAMSIZ=16 — nomes ≤15 caracteres (legado usa netops-data0).
+      com.docker.network.bridge.name: inc3a-data0
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+  netops-edge:
+    driver_opts:
+      com.docker.network.bridge.name: inc3a-edge0
+    ipam:
+      config:
+        - subnet: 172.31.251.0/24
+  netops-cliente:
+    driver_opts:
+      com.docker.network.bridge.name: inc3a-cli0
+    ipam:
+      config:
+        - subnet: 172.31.252.0/24

@@ -1,0 +1,95 @@
+# Node / TypeScript
+node_modules/
+dist/
+build/
+.next/
+next-env.d.ts
+out/
+*.tsbuildinfo
+coverage/
+test-results/
+playwright-report/
+*.log
+
+# Ambiente e segredos — nada aqui pode ser versionado (Princípio I)
+.env
+.env.*
+!.env.example
+.envrc
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+secrets/
+
+# Segredo de bootstrap admin gerado na VM (fora do clone por padrão).
+# Se for copiado por engano para a árvore, não versionar.
+.lab-a-bootstrap-secret
+**/.netops-*-bootstrap-secret
+
+
+# Chaves PÚBLICAS de verificação da claim (T121/T122). Não são segredo, mas são
+# artefato gerado pelo bootstrap do cofre — versionar uma delas congelaria a
+# rotação num arquivo que ninguém lembra de atualizar.
+deploy/compose/claim-keys/
+
+# PKI interna da instalação (T103, ADR-0010): artefato gerado, nunca versionado.
+# O diretório inteiro sai, e a exceção abaixo cobre só o que é documentação.
+deploy/compose/pki/*
+!deploy/compose/pki/issue.sh
+!deploy/compose/pki/README.md
+!deploy/compose/pki/*.example
+# Estado efêmero Inc 3A — nunca versionar
+/tmp/netops-inc3a-validation/
+.gitleaks-probe-inc3a.pem
+
+# Universal
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/
+
+# Evidências da validação de isolamento (T192) — geradas no host, nunca versionadas
+.validacao-isolamento.log
+
+# Bytecode / caches do Python e ferramentas locais (worker fora do container).
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+**/.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.turbo/
+.coverage
+**/.coverage
+htmlcov/
+
+# Evidências efêmeras e hooks locais do agente (não portáveis).
+docs/tmp/
+.github/hooks/
+
+# W4 / B-004 — dumps e snapshots nunca entram no git (só stubs sanitizados em docs/ops/evidence/).
+# Migrações em db/**/*.sql continuam versionadas; estes padrões pegam dump/backup solto.
+*.dump
+*.snap
+*.sql.gz
+*.sql.dump
+backup-*.sql
+restore-*.sql
+netops-backup-t0/
+netops-drill-*-override.yml
+
+# Estado efêmero de ensaios (SC-133 / AWX / CML) se cair dentro do clone por engano.
+tmp/netops-*/
+
+# Playwright/E2E local bootstrap state (may contain secrets)
+apps/web/tests/e2e/.e2e-state.json
+**/.e2e-state.json
+*.pkcs12
+.worktrees/

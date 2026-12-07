@@ -1,0 +1,82 @@
+openapi: 3.1.0
+info:
+  title: NetOps — API de produto, superfície do Incremento 1B
+  version: 1.0.0
+  description: |
+    Saúde de conectores Nautobot e Oxidized. A superfície é EXCLUSIVAMENTE de
+    diagnóstico: não há sincronização, importação de inventário, leitura de
+    configuração nem disparo de backup (FR-031). Essa ausência é verificada por
+    teste de contrato que falha se qualquer rota desse tipo passar a existir
+    (SR-017, SC-018) — declarar não basta.
+
+    NENHUM CAMPO DESTE CONTRATO TRANSPORTA VALOR DE SEGREDO, em nenhuma direção.
+    O conector referencia a credencial por identificador; o valor é resolvido em
+    memória, no fluxo interno de verificação, e enviado apenas ao worker pelo
+    canal mTLS (ADR-0016). Nenhuma rota pública o obtém ou devolve.
+
+paths:
+  /api/connectors:
+    get:
+      summary: Lista os conectores do escopo ativo
+      description: |
+        Permissão: connector.read. Devolve tipo, endereço, estado da última
+        verificação, momento e falhas consecutivas. Devolve a REFERÊNCIA da
+        credencial, nunca o valor.
+    post:
+      summary: Registra um conector
+      description: |
+        Permissão: connector.create — somente Administrador de Plataforma.
+        Registrar um conector decide PARA ONDE a plataforma abre conexão de
+        saída, e com que credencial: é risco distinto de administrar a
+        organização, e por isso permissão própria — o mesmo raciocínio de
+        webhook.manage.
+
+        HTTPS obrigatório. Endereço com credencial embutida — usuário e senha na
+        autoridade, ou parâmetro de autenticação na query — é RECUSADO na
+        gravação, com o motivo. Guardá-lo poria segredo em texto claro numa
+        coluna comum, e a coluna não tem como saber que aquilo é segredo.
+
+        A credencial referenciada precisa ser do MESMO ambiente, imposto pelo
+        banco. Auditada.
+    put:
+      summary: Altera endereço, credencial ou tempo limite
+      description: "Permissão: connector.update. Auditada, com o campo alterado no registro."
+
+  /api/connectors/{id}/check:
+    post:
+      summary: Dispara uma verificação de saúde, somente leitura
+      description: |
+        Permissão: connector.check — SEPARADA de connector.read, e não herdada
+        dela. Disparar a verificação consome a credencial e alcança a rede do
+        cliente: é ação, não leitura. Administrador e Engenheiro a têm; o Gestor,
+        que acompanha, não.
+
+        A verificação é executada pelo WORKER, e o resultado volta pela fronteira
+        mTLS interna. Responde SEMPRE 200 com um dos sete estados de FR-029:
+        disponivel, indisponivel, erro_tls, falha_autenticacao,
+        autorizacao_insuficiente, resposta_invalida e tempo_limite. "Não apto" é
+        resposta, não erro.
+
+        Erro de TLS PREVALECE sobre tempo limite quando a falha ocorre no
+        handshake: a causa acionável é o certificado, e reportar tempo limite
+        mandaria o operador investigar latência (ADR-0017).
+
+        O erro devolvido é sanitizado NA ORIGEM, antes de deixar o worker: sem
+        credencial, token, cabeçalho, corpo bruto ou caminho interno, e com a
+        ação corretiva (FR-030, SR-016). Cada verificação gera evento de
+        auditoria.
+
+  /api/connectors/{id}/archive:
+    post:
+      summary: Arquiva um conector
+      description: |
+        Permissão: connector.archive. Arquivar, e não remover: a verificação em
+        andamento quando o conector sai conclui e é registrada como referente ao
+        registro anterior, e o histórico permanece consultável. Alerta ativo é
+        encerrado junto, com o motivo registrado.
+
+# ROTAS QUE NÃO EXISTEM, e cuja ausência é verificada (FR-031, SR-017, SC-018):
+#   /api/connectors/{id}/sync        sincronização de inventário  — Incremento 3
+#   /api/connectors/{id}/import      importação                   — Incremento 3
+#   /api/connectors/{id}/backup      disparo de backup            — Incremento 3
+#   /api/connectors/{id}/config      leitura de configuração      — Incremento 3

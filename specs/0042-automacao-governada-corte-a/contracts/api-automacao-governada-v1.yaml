@@ -1,0 +1,601 @@
+openapi: "3.1.0"
+info:
+  title: NetOps — Automação Governada por IA — Corte A
+  version: "1.0"
+  description: |
+    Contratos de API para o pipeline de governança de automação (Incremento 5 / Corte A).
+
+    **Status**: Aprovado — PM Ricardo, 2026-09-06. Todas as decisões D-5-01 a D-5-07 incorporadas.
+
+    Restrições absolutas deste contrato:
+    - Nenhuma rota executa ação em equipamento de rede.
+    - Nenhuma rota conecta a AWX.
+    - Nenhuma rota usa LLM real (somente mock).
+    - Nenhum valor de segredo, credencial, config bruta ou token aparece em resposta.
+    - Auto-aprovação negada em qualquer ambiente, inclusive dev/sandbox (D-5-04).
+    - Preview retorna diff em linguagem operacional, sem config bruta (D-5-05).
+
+    Papéis RBAC (NetOps 1A.1):
+    - Propor plano (D-5-01): `engenheiro`, `gestor`, `admin_plataforma`
+    - Aprovar/reprovar (D-5-02): `gestor`, `admin_plataforma`
+    - Ler/visualizar: todos os papéis
+
+security:
+  - cookieAuth: []
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: netops_session
+
+  schemas:
+    PlanStatus:
+      type: string
+      enum:
+        - rascunho
+        - aguardando_aprovacao
+        - requer_revisao
+        - aprovado
+        - reprovado
+        - expirado
+        - cancelado
+        # Corte B — o GET já devolve estes status pós-aprovação (types.ts).
+        - em_execucao
+        - executado
+        - executado_parcial
+        - falhou
+        - pos_checagem_falhou
+        - cancelado_execucao
+
+    PlanConflict:
+      type: object
+      required: [id, description, severity]
+      properties:
+        id:
+          type: string
+          format: uuid
+        device_id:
+          type: string
+          format: uuid
+          nullable: true
+        description:
+          type: string
+          description: Descrição operacional do conflito em linguagem humanizada (sem valor de segredo)
+        severity:
+          type: string
+          enum: [warning, error]
+          description: |
+            error = impeditivo; bloqueia transição para aguardando_aprovacao (D-5-06).
+            warning = alerta; exige confirmação de ciência antes de submeter (D-5-06).
+
+    AutomationPlan:
+      type: object
+      required: [id, status, intent_text, plan_structured, conflict_count, has_blocking_conflicts, created_by, preview_hash, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/PlanStatus'
+        intent_text:
+          type: string
+          description: Intenção original em linguagem natural
+        plan_structured:
+          type: object
+          description: |
+            Plano gerado pelo pipeline. IMUTÁVEL após criação (D-5-07).
+            Regenerar = criar novo plano (novo id).
+          required: [target, action, estimated_risk]
+          properties:
+            target:
+              type: string
+              description: Alvo da ação (hostname/id do dispositivo, interface)
+            action:
+              type: string
+              description: Ação proposta em linguagem operacional
+            parameters:
+              type: object
+              description: Parâmetros sem valores de segredo
+              additionalProperties: false
+              properties:
+                interface:
+                  type: string
+                  maxLength: 64
+                protocol:
+                  type: string
+                  enum: [ssh, http, https, snmp]
+                port:
+                  type: integer
+                  minimum: 1
+                  maximum: 65535
+                direction:
+                  type: string
+                  enum: [inbound, outbound]
+                value:
+                  type: string
+                  maxLength: 128
+            impact_summary:
+              type: string
+              description: Resumo de impacto em linguagem operacional
+            estimated_risk:
+              type: string
+              enum: [low, medium, high, critical]
+        conflict_count:
+          type: integer
+          minimum: 0
+        has_blocking_conflicts:
+          type: boolean
+          description: true se há pelo menos um conflito severity=error (D-5-06)
+        conflicts:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlanConflict'
+        created_by:
+          type: string
+          format: uuid
+        approved_by:
+          type: string
+          format: uuid
+          nullable: true
+        preview_hash:
+          type: string
+          description: SHA-256 do preview persistido
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            Definido na transição para aguardando_aprovacao como now() + 48h (D-5-03).
+            NULL enquanto em rascunho ou requer_revisao.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PlanPreview:
+      type: object
+      required: [plan_id, diff_lines, preview_hash]
+      properties:
+        plan_id:
+          type: string
+          format: uuid
+        diff_lines:
+          type: array
+          description: |
+            Diff em linguagem operacional (D-5-05): cada linha descreve uma mudança proposta
+            em termos de política e ação operacional. SEM config bruta de equipamento.
+            MUST NOT conter segredo, credencial, token, senha ou certificado.
+          items:
+            type: object
+            required: [op, description]
+            properties:
+              op:
+                type: string
+                enum: [add, remove, context]
+              description:
+                type: string
+                description: Descrição humanizada da mudança (ex. "Adicionar regra deny SSH porta 22")
+        impact_notes:
+          type: string
+          description: Notas de impacto estimado em linguagem operacional
+        estimated_risk:
+          type: string
+          enum: [low, medium, high, critical]
+        preview_hash:
+          type: string
+          description: SHA-256 do conteúdo do diff (sem segredo)
+
+    ErrorResponse:
+      type: object
+      required: [error, code]
+      properties:
+        error:
+          type: string
+          description: Descrição da regra violada (nunca o valor recebido nem detalhe interno)
+        code:
+          type: string
+          enum:
+            - unauthorized
+            - forbidden
+            - not_found
+            - conflict_detected
+            - conflito_imperativo_pendente
+            - invalid_state_transition
+            - auto_aprovacao_negada
+            - plano_expirado
+            - preview_hash_divergente
+            - erro_interno
+
+paths:
+  /api/automacao/planos:
+    post:
+      summary: Propor plano de automação
+      description: |
+        Permissão: automation.plan.create.
+        Recebe intenção em linguagem natural + escopo de dispositivo.
+        Executa o pipeline de 7 estágios internamente:
+          1. Intenção NL → 2. Contexto autorizado → 3. Impacto →
+          4. Conflitos → 5. Plano estruturado → 6. Persistência atômica + auditoria
+        Retorna plano estruturado com conflitos detectados.
+
+        Papéis autorizados (D-5-01): engenheiro, gestor, admin_plataforma.
+        Registra automation.plan.created na auditoria fail-closed (D-5-07, SR-083).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [intencao, dispositivo_id]
+              properties:
+                intencao:
+                  type: string
+                  minLength: 10
+                  maxLength: 2000
+                  description: Intenção em linguagem natural
+                dispositivo_id:
+                  type: string
+                  format: uuid
+                  description: Dispositivo alvo (deve pertencer ao par org+ambiente ativo)
+      responses:
+        "202":
+          description: Plano criado (estado rascunho)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationPlan'
+        "400":
+          description: Parâmetros inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Não autenticado
+        "403":
+          description: Papel sem permissão automation.plan.create
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: erro_interno — falha de auditoria rollback
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    get:
+      summary: Listar planos do par org+ambiente ativo
+      description: |
+        Permissão: automation.plan.read.
+        RLS garante isolamento; sem filtro explícito por organização na query da aplicação.
+        Todos os papéis podem listar planos do par ativo.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PlanStatus'
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+      responses:
+        "200":
+          description: Lista paginada de planos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AutomationPlan'
+                  total:
+                    type: integer
+        "401":
+          description: Não autenticado
+
+  /api/automacao/planos/{id}:
+    get:
+      summary: Obter plano por ID
+      description: |
+        Permissão: automation.plan.read.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationPlan'
+        "401":
+          description: Não autenticado
+        "403":
+          description: Plano de outra org ou ambiente
+        "404":
+          description: Plano não encontrado
+
+  /api/automacao/planos/{id}/preview:
+    get:
+      summary: Obter preview em linguagem operacional (D-5-05)
+      description: |
+        Permissão: automation.plan.preview.
+        Gera preview a partir do plan_structured persistido, sem nova chamada ao modelo.
+        Retorna diff em linguagem operacional: descreve mudanças propostas sem config bruta.
+        MUST NOT incluir valor de segredo, credencial, token, certificado ou config bruta (D-5-05).
+        Acessível a todos os papéis com leitura do plano.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanPreview'
+        "401":
+          description: Não autenticado
+        "403":
+          description: Plano de outra org ou ambiente
+        "404":
+          description: Plano não encontrado
+
+  /api/automacao/planos/{id}/confirmar_ciencia:
+    post:
+      summary: Confirmar ciência de conflitos de alerta (D-5-06)
+      description: |
+        Permissão: automation.plan.confirm_awareness.
+        Exigido quando o plano tem conflitos severity=warning mas não tem severity=error.
+        Registra que o solicitante leu e reconheceu os alertas.
+        Habilita a transição subsequente para aguardando_aprovacao.
+        Registra automation.plan.awareness_confirmed na auditoria (fail-closed).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                observacao:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Ciência registrada; plano pronto para submissão
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationPlan'
+        "401":
+          description: Não autenticado
+        "403":
+          description: Sem permissão ou não é o solicitante
+        "409":
+          description: Plano sem conflitos warning ou em estado incompatível
+        "500":
+          description: erro_interno
+
+  /api/automacao/planos/{id}/submeter:
+    post:
+      summary: Submeter plano para aprovação
+      description: |
+        Permissão: automation.plan.create.
+        Transição rascunho → aguardando_aprovacao.
+        Define expires_at = now() + 48h (D-5-03).
+        Exige: sem conflitos severity=error E (sem conflitos warning OU ciência confirmada).
+        Registra automation.plan.submitted na auditoria (fail-closed).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Plano submetido para aprovação
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationPlan'
+        "401":
+          description: Não autenticado
+        "403":
+          description: Não é o solicitante ou sem permissão
+        "409":
+          description: |
+            conflito_imperativo_pendente — conflito error pendente bloqueia submissão.
+            invalid_state_transition — plano não está em rascunho.
+            preview_hash_divergente — hash diverge do persistido (B-024); exige novo plano.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: erro_interno
+
+  /api/automacao/planos/{id}/aprovar:
+    post:
+      summary: Aprovar plano
+      description: |
+        Permissão: automation.plan.approve.
+        Aprova plano em estado aguardando_aprovacao.
+        Papéis autorizados (D-5-02): gestor, admin_plataforma.
+        Aprovador MUST ser diferente do solicitante em qualquer ambiente (D-5-04).
+        Auto-aprovação: 403 auto_aprovacao_negada + evento auditado (SR-081, SC-081).
+        Registra automation.plan.approved na auditoria fail-closed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [justificativa]
+              properties:
+                justificativa:
+                  type: string
+                  minLength: 5
+                  maxLength: 1000
+      responses:
+        "200":
+          description: Plano aprovado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationPlan'
+        "401":
+          description: Não autenticado
+        "403":
+          description: |
+            Papel sem permissão automation.plan.approve,
+            auto_aprovacao_negada (com evento auditado mesmo em erro),
+            ou plano de outra org
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: |
+            plano_expirado, conflito_imperativo_pendente,
+            invalid_state_transition
+            ou preview_hash_divergente (hash diverge do persistido; B-024; exige novo plano)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: erro_interno — rollback
+
+  /api/automacao/planos/{id}/reprovar:
+    post:
+      summary: Reprovar plano
+      description: |
+        Permissão: automation.plan.reject.
+        Reprova plano em estado aguardando_aprovacao.
+        Papéis autorizados (D-5-02): gestor, admin_plataforma.
+        Reprovador MUST ser diferente do solicitante (B-023, simetria com D-5-04).
+        Auto-reprovação: 403 auto_aprovacao_negada + evento auditado (mesmo padrão de approve).
+        preview_hash verificado em runtime antes da transição (B-024): se divergir, 409 preview_hash_divergente.
+        Registra automation.plan.rejected na auditoria fail-closed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [justificativa]
+              properties:
+                justificativa:
+                  type: string
+                  minLength: 5
+                  maxLength: 1000
+      responses:
+        "200":
+          description: Plano reprovado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationPlan'
+        "401":
+          description: Não autenticado
+        "403":
+          description: |
+            Papel sem permissão automation.plan.reject,
+            auto_aprovacao_negada (solicitante tentou reprovar o próprio plano; evento auditado),
+            ou plano de outra org
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: |
+            plano_expirado, invalid_state_transition
+            ou preview_hash_divergente (hash diverge do persistido; exige novo plano)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "500":
+          description: erro_interno — rollback
+
+  /api/automacao/planos/{id}/cancelar:
+    post:
+      summary: Cancelar plano
+      description: |
+        Permissão: automation.plan.cancel.
+        Cancela plano em estado rascunho, aguardando_aprovacao ou requer_revisao.
+        Solicitante cancela o próprio plano; gestor e admin_plataforma cancelam qualquer plano.
+        Registra automation.plan.cancelled na auditoria fail-closed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                motivo:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: Plano cancelado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationPlan'
+        "401":
+          description: Não autenticado
+        "403":
+          description: Sem permissão para cancelar
+        "409":
+          description: Plano em estado terminal (aprovado, reprovado, expirado)
+        "500":
+          description: erro_interno — rollback

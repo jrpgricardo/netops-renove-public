@@ -1,0 +1,78 @@
+---
+# Playbook homologado — FortiOS firewall_policy (ADR-0034 catálogo
+# `lab-fortios-fw-policy`). Policy TIPADA — SEM `any/any/all` livre (ADR-0034
+# regra 5): o `assert` abaixo recusa antes de chamar o simulador, e o próprio
+# simulador recusa de novo (segunda barreira independente, T1042). Sem CLI
+# livre — só `ansible.builtin.uri`.
+#
+# Vars esperadas (extra_vars do launch, JSON Schema do catálogo):
+#   policyid, srcintf, dstintf, srcaddr, dstaddr, service, action — obrigatórias
+#   schedule — default "always"
+#   status   — default "enable"
+#
+# Credencial de equipamento só como `credential_injection` efêmero
+# (ADR-0035) — `no_log: true` em toda task que a referencia.
+
+- name: Laboratório · FortiOS firewall_policy
+  hosts: lab_fortios_policy
+  gather_facts: false
+  vars:
+    policy_status: "{{ status | default('enable') }}"
+    policy_schedule: "{{ schedule | default('always') }}"
+
+  tasks:
+    - name: Validar parâmetros do catálogo (sem any/any/all)
+      ansible.builtin.assert:
+        that:
+          - policyid is defined
+          - srcintf is defined and srcintf | length > 0
+          - dstintf is defined and dstintf | length > 0
+          - srcaddr is defined and srcaddr | length > 0
+          - dstaddr is defined and dstaddr | length > 0
+          - service is defined and service | length > 0
+          - action in ["accept", "deny"]
+          - not (srcaddr == "all" and dstaddr == "all" and service == "ALL")
+        fail_msg: "parametro_invalido_ou_any_any_all_lab_fortios_fw_policy"
+
+    - name: Criar/atualizar policy no simulador
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ fortios_sim_port }}/api/v2/cmdb/firewall/policy"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        body_format: json
+        body:
+          policyid: "{{ policyid }}"
+          srcintf: "{{ srcintf }}"
+          dstintf: "{{ dstintf }}"
+          srcaddr: "{{ srcaddr }}"
+          dstaddr: "{{ dstaddr }}"
+          service: "{{ service }}"
+          action: "{{ action }}"
+          schedule: "{{ policy_schedule }}"
+          status: "{{ policy_status }}"
+        status_code: [200, 422, 500]
+      register: aplicacao
+      no_log: true
+
+    - name: Falhar se o simulador recusou a policy
+      ansible.builtin.fail:
+        msg: "falha_aplicacao_fortios_fw_policy"
+      when: aplicacao.status != 200
+
+    - name: Pós-checagem — leitura da policy (somente GET)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ fortios_sim_port }}/api/v2/cmdb/firewall/policy/{{ policyid }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        status_code: [200, 404]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar convergência
+      ansible.builtin.assert:
+        that:
+          - pos_check.status == 200
+          - pos_check.json.results[0].status == policy_status
+        fail_msg: "pos_checagem_divergente_fortios_fw_policy"

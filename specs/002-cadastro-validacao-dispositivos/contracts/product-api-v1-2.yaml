@@ -1,0 +1,111 @@
+openapi: 3.1.0
+info:
+  title: NetOps — API de produto, superfície do Incremento 2
+  version: 1.0.0
+  description: |
+    Cadastro e validação de dispositivos multivendor. Superfície EXCLUSIVAMENTE de
+    leitura/diagnóstico: sem sync Nautobot, importação, backup ou escrita em equipamento
+    (Limites de Escopo). Ausências verificadas por teste de contrato.
+
+    NENHUM CAMPO TRANSPORTA VALOR DE SEGREDO. Credencial referenciada por id/alias;
+    resolução em memória via ADR-0019.
+
+paths:
+  /api/authorized-destinations:
+    get:
+      summary: Lista destinos autorizados do ambiente ativo
+      description: "Permissão: destination.read"
+    post:
+      summary: Adiciona entrada à allowlist do ambiente
+      description: |
+        Permissão: destination.manage — Administrador de Plataforma.
+        Auditada com conteúdo anterior/novo. Lista vazia = nenhum destino.
+    put:
+      summary: Altera entrada existente
+      description: "Permissão: destination.manage. Auditada."
+    delete:
+      summary: Remove entrada
+      description: |
+        Permissão: destination.manage. Dispositivos que deixam de estar cobertos
+        têm validação bloqueada; não são excluídos (FR-027).
+
+  /api/authorized-destinations/evaluate:
+    post:
+      summary: Avalia cobertura de um destino (FR-028)
+      description: |
+        Permissão: destination.read. Resposta: covered, matched_entry,
+        resolved_addresses, policy_conflict. Rate limit por resolver DNS.
+
+  /api/devices:
+    get:
+      summary: Lista e busca dispositivos do escopo
+      description: |
+        Permissão: device.read. Filtros: nome, endereço, vendor, site, unit, tag,
+        validation_state. Estados UX distintos: not_validated vs validation_required.
+    post:
+      summary: Cadastra dispositivo manual
+      description: |
+        Permissão: device.create — Analista NOC, Engenheiro, Admin.
+        Origem manual; inventory_state pending_reconciliation;
+        validation_state not_validated. Allowlist camada 2 no endereço.
+        Endereço duplicado no ambiente recusado. Credencial opcional mesmo ambiente.
+
+  /api/devices/{id}:
+    put:
+      summary: Edita atributos declarados
+      description: "Permissão: device.update. Auditada. Invalida veredito se endereço/credencial mudam."
+    post:
+      summary: Arquiva dispositivo
+      description: "Permissão: device.archive. Sem DELETE definitivo."
+
+  /api/devices/{id}/validate:
+    post:
+      summary: Dispara validação somente-leitura
+      description: |
+        Permissão: device.validate — separada de device.read.
+        Onze vereditos ADR-0021. Rate limit por dispositivo (FR-016).
+        Claim com jti; idempotente via Redis. Segunda validação simultânea:
+        409 validation_in_progress com referência ao job em andamento.
+
+  /api/devices/{id}/confirm-host-identity:
+    get:
+      summary: Consulta pendência de identidade de host
+      description: |
+        Permissão: device.read. Retorna fingerprint conhecido, pendente e
+        carimbo de confirmação — nunca o valor de credencial.
+    post:
+      summary: Confirma identidade observada (nunca TOFU)
+      description: |
+        Permissão: device.host_identity.confirm — separada de device.validate
+        e device.update. Exige fingerprint pendente; promove known_host_fingerprint
+        e audita a decisão (FR-013, ADR-0021).
+
+  /api/devices/{id}/discovery:
+    get:
+      summary: Último resultado de descoberta normalizado
+      description: "Permissão: device.read. Divergências destacadas."
+
+  /api/devices/{id}/discovery/raw:
+    get:
+      summary: Saída bruta redigida
+      description: |
+        Permissão: device.raw_output.read — mais restrita. Retenção limitada (SR-004).
+
+  /api/devices/{id}/adopt:
+    post:
+      summary: Adota valor descoberto para campo declarado
+      description: |
+        Permissão: device.update. Confirmação explícita; auditoria before/after (FR-021).
+
+  /api/credentials/{id}/rotation-impact:
+    get:
+      summary: Dispositivos afetados por rotação
+      description: |
+        Permissão: credential.rotate. Contagem e lista antes da confirmação (FR-009).
+
+# ROTAS QUE NÃO EXISTEM neste contrato (ver product-api-v1-3.yaml no Incremento 3A):
+#   /api/devices/sync
+#   /api/devices/import
+#   /api/devices/{id}/backup
+#   /api/devices/revalidate-all
+# Promote e sync Nautobot: /api/devices/{id}/promote, /api/connectors/{id}/sync (v1-3)

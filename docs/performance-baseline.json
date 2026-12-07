@@ -1,0 +1,20 @@
+{
+  "medido_em": "2026-08-31T14:57:54.052Z",
+  "requisito": "FR-048, SC-020",
+  "limite_p95_ms": 500,
+  "carga": {
+    "organizacoes": 10,
+    "ambientes_por_organizacao": 2,
+    "operacoes": 200,
+    "concorrencia": 5,
+    "descricao": "carga prevista para o piloto: até 10 organizações, uso administrativo de equipe pequena"
+  },
+  "operacao_medida": "criação de unidade operacional com registro de auditoria na mesma transação (FR-047)",
+  "resultado_ms": {
+    "p50": 6.8,
+    "p95": 28.8,
+    "p99": 46.7,
+    "max": 47.6
+  },
+  "nota": "Medido contra PostgreSQL em contêiner, na máquina de quem executou. Serve como linha de base comparável entre execuções do mesmo ambiente, não como número de produção. Exceder o limite abre ADR avaliando otimização, particionamento ou fila durável — e NÃO autoriza remover a garantia de falha fechada de FR-047."
+}

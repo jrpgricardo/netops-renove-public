@@ -1,0 +1,54 @@
+---
+# Rollback catalogado — FortiOS firewall_policy (ADR-0034 `rollback_playbook_id`).
+# Compensação = DESABILITAR a policy (`status=disable`), não excluir: reduz o
+# risco de o objeto desaparecer do alvo antes de revisão humana. Playbook
+# DEDICADO — não reaproveita `lab_fortios_fw_policy.yml`.
+#
+# Vars esperadas: policyid (obrigatório).
+
+- name: Rollback · FortiOS firewall_policy
+  hosts: lab_fortios_policy
+  gather_facts: false
+
+  tasks:
+    - name: Validar parâmetro do catálogo
+      ansible.builtin.assert:
+        that:
+          - policyid is defined
+        fail_msg: "parametro_invalido_rollback_fortios_fw_policy"
+
+    - name: Desabilitar policy no simulador (compensação)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ fortios_sim_port }}/api/v2/cmdb/firewall/policy/{{ policyid }}"
+        method: PUT
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        body_format: json
+        body:
+          status: disable
+        status_code: [200, 404, 500]
+      register: aplicacao
+      no_log: true
+
+    - name: Falhar se o simulador recusou a desabilitação
+      ansible.builtin.fail:
+        msg: "falha_rollback_fortios_fw_policy"
+      when: aplicacao.status == 500
+
+    - name: Pós-checagem — confirmar desabilitada (somente GET)
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ fortios_sim_port }}/api/v2/cmdb/firewall/policy/{{ policyid }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        status_code: [200, 404]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar policy desabilitada
+      ansible.builtin.assert:
+        that:
+          - pos_check.status == 200
+          - pos_check.json.results[0].status == "disable"
+        fail_msg: "rollback_nao_convergiu_fortios_fw_policy"
+      when: pos_check.status == 200

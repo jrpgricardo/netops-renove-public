@@ -1,0 +1,19 @@
+# T1278 · Overlay AWX Lab — callback cross-VM (.81 → web:3443 em .82).
+#
+# Uso (somente em netops-e2e-lab):
+#   # no awx-lab/.env (não versionado):
+#   #   NETOPS_DEV_A_UNDERLAY_IP=<underlay .82>
+#   #   AWX_LAB_CALLBACK_URL=https://web:3443/api/internal/automacao/awx/callback
+#   docker compose -f docker-compose.awx-lab.yml \
+#     -f docker-compose.awx-lab-dual-vm-callback.yml \
+#     --env-file awx-lab/.env up -d awx-lab-api
+#
+# NÃO publica 3443. NÃO combina com stacks de produção via -f no mesmo host
+# que o web (.82). PKI awx-lab deve encadear na CA confiada pelo web (.82).
+services:
+  awx-lab-api:
+    environment:
+      NETOPS_CALLBACK_URL: ${AWX_LAB_CALLBACK_URL:-https://web:3443/api/internal/automacao/awx/callback}
+    extra_hosts:
+      # Hostname TLS (SAN DNS:web). IP = underlay da VM web — só no .env da .81.
+      - "web:${NETOPS_DEV_A_UNDERLAY_IP:?defina NETOPS_DEV_A_UNDERLAY_IP no awx-lab/.env}"

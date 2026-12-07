@@ -1,0 +1,130 @@
+---
+# Playbook HW — FortiOS firewall.address (F2 · SC-FTG-W prep).
+# Slug catálogo: `lab-fortios-address-object-hw`. NÃO reutiliza o YAML do
+# simulador HTTP:8480 (`lab_fortios_address_object.yml`).
+#
+# Transporte: HTTPS REST :443 via `ansible.builtin.uri`.
+# Destino: SOMENTE `extra_vars.target` em runtime (nunca IP/host neste arquivo
+# nem no inventário estático). Credencial: `credential_injection` api_token
+# (`secret` = Bearer) com `no_log`. Sem default de token de simulador.
+#
+# Ownership: comment `netops-f2:<correlation>` (mesmo contrato do sim).
+# SEM policy/NAT/rota/interface/VDOM. Pós-check = GET factual (present).
+#
+# Catálogo HW homologado (hashes + DB). Launch appliance ainda exige sessão
+# SC-FTG-W, WRITE, pré-check RO e allowlist — ver `ehPlaybookHwF2FortiosHomologado`.
+
+- name: Laboratório HW · FortiOS firewall.address
+  hosts: lab_fortios_address_object_hw
+  gather_facts: false
+  vars:
+    address_type: "{{ type | default('ipmask') }}"
+    correlation_sanitised: "{{ correlation_id | regex_replace('[^A-Za-z0-9_-]', '') }}"
+    ownership_marker: "netops-f2:{{ correlation_sanitised }}"
+    address_comment: >-
+      {{ (comment | default('') | string ~ ' ' ~ ownership_marker) | trim }}
+    address_subnet: >-
+      {{ subnet if (subnet is defined and (subnet | string | length) > 0)
+         else ((ip | string) ~ ' 255.255.255.255') }}
+    fortios_hw_base: "https://{{ target }}:443"
+    fortios_uri_timeout: "{{ fortios_http_timeout | default(30) }}"
+
+  tasks:
+    - name: Validar target runtime e credential_injection (fail-closed)
+      ansible.builtin.assert:
+        that:
+          - target is defined
+          - target | string | length > 0
+          - "'8480' not in (target | string)"
+          - "'8490' not in (target | string)"
+          - "'8470' not in (target | string)"
+          - "'http://' not in (target | string)"
+          - "'sim-fortios' not in (target | string)"
+          - credential_injection is defined
+          - (credential_injection.secret | default('') | string | length) > 0
+        fail_msg: "parametro_invalido_lab_fortios_address_object_hw"
+
+    - name: Validar parâmetros do catálogo (address only; sem policy/route/vdom)
+      ansible.builtin.assert:
+        that:
+          - name is defined and (name | string) is match('^netops-lab-[A-Za-z0-9]')
+          - (name | string | length) <= 74
+          - (subnet is defined and subnet | string | length > 0)
+            or (ip is defined and ip | string | length > 0)
+          - correlation_id is defined and correlation_id | string | length > 0
+          - correlation_sanitised | length > 0
+          - policyid is not defined
+          - policy is not defined
+          - srcintf is not defined
+          - dstintf is not defined
+          - nat is not defined
+          - route is not defined
+          - interface is not defined
+          - vdom is not defined
+          - vdom_write is not defined
+        fail_msg: "parametro_invalido_lab_fortios_address_object_hw"
+
+    - name: Pré-checagem — address já presente? (somente GET)
+      ansible.builtin.uri:
+        url: "{{ fortios_hw_base }}/api/v2/cmdb/firewall/address/{{ name }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        validate_certs: "{{ fortios_tls_validate | default(true) }}"
+        timeout: "{{ fortios_uri_timeout | int }}"
+        status_code: [200, 404]
+      register: pre_check
+      no_log: true
+
+    - name: Existe com ownership — create idempotente (skip POST)
+      ansible.builtin.assert:
+        that:
+          - ownership_marker in (pre_check.json.results[0].comment | default(''))
+        fail_msg: "address_existe_sem_ownership_lab_fortios_address_object_hw"
+      when: pre_check.status == 200
+
+    - name: Criar address object HW (present / absent no pré-check)
+      ansible.builtin.uri:
+        url: "{{ fortios_hw_base }}/api/v2/cmdb/firewall/address"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        validate_certs: "{{ fortios_tls_validate | default(true) }}"
+        timeout: "{{ fortios_uri_timeout | int }}"
+        body_format: json
+        body:
+          name: "{{ name }}"
+          type: "{{ address_type }}"
+          subnet: "{{ address_subnet }}"
+          comment: "{{ address_comment }}"
+        status_code: [200, 422, 500]
+      register: aplicacao
+      no_log: true
+      when: pre_check.status == 404
+
+    - name: Falhar se o appliance recusou o address
+      ansible.builtin.fail:
+        msg: "falha_aplicacao_fortios_address_object_hw"
+      when:
+        - pre_check.status == 404
+        - aplicacao.status | default(500) != 200
+
+    - name: Pós-checagem RO — leitura do address (somente GET)
+      ansible.builtin.uri:
+        url: "{{ fortios_hw_base }}/api/v2/cmdb/firewall/address/{{ name }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ credential_injection.secret | default('') }}"
+        validate_certs: "{{ fortios_tls_validate | default(true) }}"
+        timeout: "{{ fortios_uri_timeout | int }}"
+        status_code: [200, 404]
+      register: pos_check
+      no_log: true
+
+    - name: Confirmar convergência factual (present + ownership)
+      ansible.builtin.assert:
+        that:
+          - pos_check.status == 200
+          - pos_check.json.results[0].name == name
+          - ownership_marker in (pos_check.json.results[0].comment | default(''))
+        fail_msg: "pos_checagem_divergente_fortios_address_object_hw"
